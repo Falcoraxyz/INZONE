@@ -1476,7 +1476,7 @@ impl App {
             .unwrap_or_default();
         for err in errors {
             eprintln!("[extensions] {err}");
-            self.toast(format!("Extension wouldn't load · {err}"), Icon::Warning);
+            self.toast(format!("{} · {err}", crate::i18n::tr("Extension wouldn't load")), Icon::Warning);
         }
         // A Web Store install that finished on its worker thread.
         if let Some(rx) = &self.extension_install_rx {
@@ -2039,7 +2039,7 @@ impl App {
                 self.next_download_id += 1;
                 self.downloads.push(rec.clone());
                 self.store.save_downloads(&self.downloads);
-                self.toast(format!("Downloading {}", rec.filename), Icon::Download);
+                self.toast(format!("{} {}", crate::i18n::tr("Downloading"), rec.filename), Icon::Download);
             }
             UiEvent::DownloadCompleted {
                 url,
@@ -2061,9 +2061,9 @@ impl App {
                     let name = rec.filename.clone();
                     self.store.save_downloads(&self.downloads);
                     if success {
-                        self.toast(format!("Downloaded {name}"), Icon::Check);
+                        self.toast(format!("{} {name}", crate::i18n::tr("Downloaded")), Icon::Check);
                     } else {
-                        self.toast(format!("Download failed · {name}"), Icon::Warning);
+                        self.toast(format!("{} · {name}", crate::i18n::tr("Download failed")), Icon::Warning);
                     }
                 }
             }
@@ -3515,7 +3515,7 @@ impl App {
         if let Some(wv) = &self.tabs[self.active].focused().webview {
             let _ = wv.zoom(z);
         }
-        self.toast(format!("Zoom {}%", (z * 100.0).round() as i32), Icon::Search);
+        self.toast(format!("{} {}%", crate::i18n::tr("Zoom"), (z * 100.0).round() as i32), Icon::Search);
         ctx.request_repaint();
     }
 
@@ -3744,7 +3744,7 @@ impl App {
         let name = extensions::extension_folder_name(&self.store.extensions_dir, &info.id);
         let dest = self.store.extensions_dir.join(&name);
         if let Err(err) = extensions::copy_tree(&folder, &dest) {
-            self.toast(format!("Couldn't copy the extension: {err}"), Icon::Warning);
+            self.toast(format!("{}: {err}", crate::i18n::tr("Couldn't copy the extension")), Icon::Warning);
             ctx.request_repaint();
             return;
         }
@@ -4082,7 +4082,7 @@ impl App {
         if let Some(pos) = self.bookmarks.iter().position(|b| b.url == url) {
             let removed = self.bookmarks.remove(pos);
             self.store.save_bookmarks(&self.bookmarks);
-            self.toast(format!("Removed {}", removed.title), Icon::Bookmark);
+            self.toast(format!("{} {}", crate::i18n::tr("Removed"), removed.title), Icon::Bookmark);
         } else {
             let title = {
                 let t = self.tabs[self.active].title().trim();
@@ -4106,7 +4106,7 @@ impl App {
             self.next_bookmark_id += 1;
             self.bookmarks.push(b);
             self.store.save_bookmarks(&self.bookmarks);
-            self.toast(format!("Bookmarked {title}"), Icon::BookmarkFilled);
+            self.toast(format!("{} {title}", crate::i18n::tr("Bookmarked")), Icon::BookmarkFilled);
         }
         ctx.request_repaint();
     }
@@ -4185,7 +4185,7 @@ impl App {
         let id = self.next_folder_id;
         self.next_folder_id += 1;
         let name = if name.trim().is_empty() {
-            "New folder".to_string()
+            crate::i18n::tr("New folder").to_string()
         } else {
             name.trim().to_string()
         };
@@ -4282,7 +4282,7 @@ impl App {
     pub fn import_bookmarks(&mut self, ctx: &egui::Context) {
         let Some(path) = rfd::FileDialog::new()
             .add_filter("Bookmarks (HTML)", &["html", "htm"])
-            .set_title("Import bookmarks")
+            .set_title(crate::i18n::tr("Import bookmarks"))
             .pick_file()
         else {
             return;
@@ -4290,7 +4290,7 @@ impl App {
         let html = match std::fs::read_to_string(&path) {
             Ok(html) => html,
             Err(e) => {
-                self.toast(format!("Couldn't read the file: {e}"), Icon::Warning);
+                self.toast(format!("{}: {e}", crate::i18n::tr("Couldn't read the file")), Icon::Warning);
                 return;
             }
         };
@@ -4343,7 +4343,7 @@ impl App {
         }
         self.store.save_folders(&self.folders);
         self.store.save_bookmarks(&self.bookmarks);
-        self.toast(format!("Imported {added} bookmarks"), Icon::Check);
+        self.toast(format!("{} {added} {}", crate::i18n::tr("Imported"), crate::i18n::tr("bookmarks")), Icon::Check);
         ctx.request_repaint();
     }
 
@@ -4351,7 +4351,7 @@ impl App {
         let Some(path) = rfd::FileDialog::new()
             .add_filter("Bookmarks (HTML)", &["html"])
             .set_file_name("bookmarks.html")
-            .set_title("Export bookmarks")
+            .set_title(crate::i18n::tr("Export bookmarks"))
             .save_file()
         else {
             return;
@@ -4359,7 +4359,7 @@ impl App {
         let html = logic::bookmarks_html_export(&self.export_items());
         match std::fs::write(&path, html) {
             Ok(()) => self.toast(crate::i18n::tr("Bookmarks exported"), Icon::Check),
-            Err(e) => self.toast(format!("Couldn't write the file: {e}"), Icon::Warning),
+            Err(e) => self.toast(format!("{}: {e}", crate::i18n::tr("Couldn't write the file")), Icon::Warning),
         }
         ctx.request_repaint();
     }
@@ -4390,7 +4390,7 @@ impl App {
         } else if tokens.is_empty() {
             self.toast(crate::i18n::tr("History cleared"), Icon::History);
         } else {
-            self.toast(format!("Cleared {removed} matching pages"), Icon::History);
+            self.toast(format!("{} {removed} {}", crate::i18n::tr("Cleared"), crate::i18n::tr("matching pages")), Icon::History);
         }
     }
 
@@ -4398,7 +4398,7 @@ impl App {
         let removed = retain_unfinished_downloads(&mut self.downloads);
         if removed > 0 {
             self.store.save_downloads(&self.downloads);
-            self.toast(format!("Removed {removed} from the list"), Icon::Download);
+            self.toast(format!("{} {removed} {}", crate::i18n::tr("Removed"), crate::i18n::tr("from the list")), Icon::Download);
         }
     }
 
@@ -4431,7 +4431,7 @@ impl App {
                 }
             }
         }
-        self.toast(format!("Ad blocking resumed on {site}"), Icon::Shield);
+        self.toast(format!("{} {site}", crate::i18n::tr("Ad blocking resumed on")), Icon::Shield);
         ctx.request_repaint();
     }
 
@@ -5332,7 +5332,8 @@ pub fn folder_choices(folders: &[Folder]) -> Vec<(Option<u64>, String)> {
         path.reverse();
         path
     }
-    let mut out: Vec<(Option<u64>, String)> = vec![(None, "All bookmarks".to_string())];
+    let mut out: Vec<(Option<u64>, String)> =
+        vec![(None, crate::i18n::tr("All bookmarks").to_string())];
     let mut rows: Vec<(u64, String)> = folders
         .iter()
         .map(|f| (f.id, path_of(folders, f.id).join(" / ")))

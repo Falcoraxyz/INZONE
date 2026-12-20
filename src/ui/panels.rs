@@ -1913,7 +1913,7 @@ fn draw_settings(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
                             FontId::new(10.5, FontFamily::Proportional),
                             pal.muted,
                         );
-                        if widgets::quiet_button(ui, btn, ("ext_remove", i), "Remove", pal).clicked() {
+                        if widgets::quiet_button(ui, btn, ("ext_remove", i), i18n::tr("Remove"), pal).clicked() {
                             actions.push(SettingsAct::RemoveExtension(ext.id.clone()));
                         }
                         hairline_row(ui, r, pal);
