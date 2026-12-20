@@ -537,7 +537,7 @@ fn draw_bookmarks(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
             }
             x + w + 3.0
         };
-        crumb_x = draw_crumb(ui, crumb_x, "All", None, chain.is_empty(), 0);
+        crumb_x = draw_crumb(ui, crumb_x, i18n::tr("All"), None, chain.is_empty(), 0);
         for (i, (id, name)) in chain.iter().enumerate() {
             if crumb_x > crumb_max {
                 break;
@@ -931,8 +931,9 @@ fn draw_bookmarks(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
     }
     if make_folder {
         let parent = app.bookmark_folder;
-        let id = app.add_folder(parent, "New folder");
-        app.renaming_folder = Some((id, "New folder".into()));
+        let name = i18n::tr("New folder");
+        let id = app.add_folder(parent, name);
+        app.renaming_folder = Some((id, name.into()));
         app.rename_focus = true;
     }
 }
@@ -1226,11 +1227,11 @@ fn draw_downloads(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
                 );
                 let show_button = d.finished && d.success;
                 let (status_text, status_color) = if !d.finished {
-                    ("Downloading…", pal.muted)
+                    (i18n::tr("Downloading…"), pal.muted)
                 } else if d.success {
-                    ("Done", pal.safe)
+                    (i18n::tr("Done"), pal.safe)
                 } else {
-                    ("Failed", pal.danger)
+                    (i18n::tr("Failed"), pal.danger)
                 };
                 let status_font = FontId::new(11.5, family_semibold());
                 let status_x = if show_button { open_rect.left() - 14.0 } else { del_rect.left() - 12.0 };
@@ -1334,7 +1335,7 @@ fn draw_hidden(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
             ui.painter().text(
                 pos2(head.left() + 4.0, head.center().y),
                 Align2::LEFT_CENTER,
-                "Hidden elements",
+                i18n::tr("Hidden elements"),
                 FontId::new(12.0, family_semibold()),
                 pal.muted,
             );
@@ -1355,11 +1356,11 @@ fn draw_hidden(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
                 ui.painter().text(
                     pos2(sel_left, r.center().y + 10.0),
                     Align2::LEFT_CENTER,
-                    "Hidden on every visit to this site",
+                    i18n::tr("Hidden on every visit to this site"),
                     FontId::new(11.0, FontFamily::Proportional),
                     pal.muted,
                 );
-                let btn = widgets::quiet_button(ui, btn_rect, ("hidden_show", i), "Show again", pal);
+                let btn = widgets::quiet_button(ui, btn_rect, ("hidden_show", i), i18n::tr("Show again"), pal);
                 if btn.clicked() {
                     remove = Some(selector.clone());
                 }
@@ -1368,7 +1369,7 @@ fn draw_hidden(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
                 let (note, _) = ui.allocate_exact_size(vec2(ui.available_width().max(120.0), 48.0), Sense::hover());
                 let font = FontId::new(11.5, FontFamily::Proportional);
                 let mut y = note.top() + 18.0;
-                for line in widgets::wrap_text(ui.painter(), "Rules added in a private tab last only while that tab is open.", &font, pal.muted, note.width().max(120.0) - 8.0) {
+                for line in widgets::wrap_text(ui.painter(), i18n::tr("Rules added in a private tab last only while that tab is open."), &font, pal.muted, note.width().max(120.0) - 8.0) {
                     ui.painter().text(pos2(note.left() + 4.0, y), Align2::LEFT_CENTER, line, font.clone(), pal.muted);
                     y += 16.0;
                 }
@@ -1670,9 +1671,9 @@ fn draw_settings(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
                 let sw = Rect::from_center_size(pos2(r.right() - 28.0, r.center().y), vec2(48.0, 36.0));
                 let paused = app.is_shield_paused(&site);
                 let (title, subtitle) = if paused {
-                    (format!("Ad blocking on {site}"), "Off for this site only.".to_string())
+                    (format!("{} {site}", i18n::tr("Ad blocking on")), i18n::tr("Off for this site only.").to_string())
                 } else {
-                    (format!("Ad blocking on {site}"), "On here, following the setting above.".to_string())
+                    (format!("{} {site}", i18n::tr("Ad blocking on")), i18n::tr("On here, following the setting above.").to_string())
                 };
                 two_line_label_text(ui, r.left() + 4.0, r, &title, &subtitle, pal, (sw.left() - 16.0 - (r.left() + 4.0)).max(60.0));
                 if toggle_switch(ui, sw, "set_adblock_here", !paused, app.prefs.adblock, pal).clicked() {
@@ -1685,7 +1686,7 @@ fn draw_settings(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
                 ui.painter().text(
                     pos2(r.left() + 4.0, r.center().y + 2.0),
                     Align2::LEFT_CENTER,
-                    "PAUSED SITES",
+                    i18n::tr("PAUSED SITES"),
                     FontId::new(10.5, family_semibold()),
                     pal.muted,
                 );
@@ -1694,7 +1695,7 @@ fn draw_settings(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
                     let row = slot(ui, 40.0, inner_w, offset);
                     let btn = Rect::from_center_size(pos2(row.right() - 52.0, row.center().y), vec2(84.0, 28.0));
                     ui.painter().text(pos2(row.left() + 8.0, row.center().y), Align2::LEFT_CENTER, site, FontId::new(13.0, FontFamily::Proportional), pal.ink);
-                    if widgets::quiet_button(ui, btn, ("resume_shield", i), "Resume", pal).clicked() {
+                    if widgets::quiet_button(ui, btn, ("resume_shield", i), i18n::tr("Resume"), pal).clicked() {
                         actions.push(SettingsAct::ResumeShield(site.clone()));
                     }
                     hairline_row(ui, row, pal);

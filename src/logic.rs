@@ -548,9 +548,9 @@ pub fn suggest(input: SuggestInput<'_>) -> Vec<Suggestion> {
                 continue;
             }
             let detail = if Some(t.id) == input.active_tab {
-                "Current tab"
+                crate::i18n::tr("Current tab")
             } else {
-                "Switch to tab"
+                crate::i18n::tr("Switch to tab")
             };
             out.push(Suggestion {
                 kind: SuggKind::Tab,
@@ -571,7 +571,7 @@ pub fn suggest(input: SuggestInput<'_>) -> Vec<Suggestion> {
                 out.push(Suggestion {
                     kind: SuggKind::DirectUrl,
                     title: raw.clone(),
-                    detail: "Open address".into(),
+                    detail: crate::i18n::tr("Open address").into(),
                     target: SuggTarget::Url(url),
                     private: false,
                 });
@@ -581,7 +581,7 @@ pub fn suggest(input: SuggestInput<'_>) -> Vec<Suggestion> {
                 out.push(Suggestion {
                     kind: SuggKind::DirectSearch,
                     title: query,
-                    detail: format!("Search with {}", input.engine.name()),
+                    detail: format!("{} {}", crate::i18n::tr("Search with"), input.engine.name()),
                     target: SuggTarget::Url(url),
                     private: false,
                 });
@@ -609,7 +609,7 @@ pub fn suggest(input: SuggestInput<'_>) -> Vec<Suggestion> {
         out.push(Suggestion {
             kind: SuggKind::Tab,
             title: t.title.clone(),
-            detail: "Switch to tab".into(),
+            detail: crate::i18n::tr("Switch to tab").into(),
             target: SuggTarget::Tab(t.id),
             private: t.private,
         });
@@ -679,7 +679,7 @@ pub fn suggest(input: SuggestInput<'_>) -> Vec<Suggestion> {
         out.push(Suggestion {
             kind: SuggKind::Engine,
             title: title.to_string(),
-            detail: format!("Search with {}", input.engine.name()),
+            detail: format!("{} {}", crate::i18n::tr("Search with"), input.engine.name()),
             target: SuggTarget::Url(input.engine.search_url(title)),
             private: false,
         });
