@@ -143,19 +143,34 @@ pub fn draw(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
 
     let title_rect = Rect::from_min_size(rect.min, vec2(rect.width(), TITLE_ROW_H));
     let caption_left = title_rect.right() - CAPTION_W * 3.0 - 4.0;
-    let drag_rect = Rect::from_min_max(title_rect.min, pos2(caption_left, title_rect.bottom()));
+    let drag_rect = Rect::from_min_max(
+        pos2(title_rect.left() + 40.0, title_rect.top()),
+        pos2(caption_left, title_rect.bottom()),
+    );
     drag_title_area(app, ui, drag_rect, "side_title_drag");
 
     // A small wordmark at the left of the title row identifies the window
-    // without adding a toolbar.
+    // without adding a toolbar. Clicking the mark folds the column, as Tab
+    // does.
     let center_y = title_rect.center().y;
+    let logo_rect = Rect::from_center_size(pos2(rect.left() + 20.0, center_y), vec2(26.0, 26.0));
+    let logo_hit = widgets::hit_button(ui, logo_rect, "title_logo", true);
+    if logo_hit.hovered() {
+        ui.painter()
+            .rect_filled(logo_rect, CornerRadius::same(6), pal.hover);
+    }
     widgets::draw_app_logo(
         ui.painter(),
-        pos2(rect.left() + 20.0, center_y),
+        logo_rect.center(),
         15.0,
         app.logo.as_ref(),
-        pal.muted,
+        if logo_hit.hovered() { pal.ink } else { pal.muted },
     );
+    let logo_hit = logo_hit.on_hover_text(i18n::tr("Fold the column (Tab)"));
+    if logo_hit.clicked() {
+        let ctx = ui.ctx().clone();
+        app.set_sidebar_visible(false, &ctx);
+    }
     ui.painter().text(
         pos2(rect.left() + 32.0, center_y),
         Align2::LEFT_CENTER,

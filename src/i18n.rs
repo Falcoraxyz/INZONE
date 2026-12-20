@@ -80,6 +80,7 @@ const INDONESIAN: &[(&str, &str)] = &[
     ("Mute tab", "Bisukan tab"),
     ("Unmute tab", "Nyalakan suara tab"),
     ("Show the column (Tab)", "Tampilkan kolom (Tab)"),
+    ("Fold the column (Tab)", "Lipat kolom (Tab)"),
     ("Maximize", "Perbesar"),
     ("Minimize", "Perkecil"),
     ("Restore", "Pulihkan"),
