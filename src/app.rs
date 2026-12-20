@@ -2604,6 +2604,10 @@ impl App {
             if let Some(hwnd) = self.window_hwnds.get(&self.drawing_window).copied() {
                 let active = self.active;
                 let ids: Vec<u64> = self.tabs[active].panes.iter().map(|p| p.id).collect();
+                eprintln!(
+                    "[multi] moving tab {} (window {:?}) to window {} hwnd {hwnd}",
+                    self.tabs[active].id, self.tabs[active].window, self.drawing_window
+                );
                 for pane in &self.tabs[active].panes {
                     if let Some(wv) = &pane.webview {
                         let _ = wv.reparent(hwnd);
@@ -5974,6 +5978,12 @@ impl App {
         let Some(tab_id) = self.tabs.get(tab_idx).map(|t| t.id) else {
             return;
         };
+        self.move_other_windows_off(tab_id, claimer);
+    }
+
+    /// Move every window but `keeper` off this tab, giving each a tab no
+    /// other window shows.
+    fn move_other_windows_off(&mut self, tab_id: u64, keeper: u64) {
         let tab_ids: Vec<u64> = self.tabs.iter().map(|t| t.id).collect();
         let tab_spaces: Vec<u64> = self.tabs.iter().map(|t| t.space).collect();
         // What every other window is showing, so a replacement is not a tab
@@ -5981,10 +5991,10 @@ impl App {
         let mut busy: Vec<u64> = self
             .window_states
             .iter()
-            .filter(|(wid, _)| **wid != claimer)
+            .filter(|(wid, _)| **wid != keeper)
             .map(|(_, s)| s.active_id)
             .collect();
-        if self.drawing_window != claimer {
+        if self.drawing_window != keeper {
             if let Some(t) = self.tabs.get(self.active) {
                 busy.push(t.id);
             }
@@ -6017,7 +6027,7 @@ impl App {
         };
 
         for (wid, state) in self.window_states.iter_mut() {
-            if *wid == claimer {
+            if *wid == keeper {
                 continue;
             }
             if state.active_id == tab_id {
@@ -6032,7 +6042,7 @@ impl App {
                 }
             }
         }
-        if self.drawing_window != claimer
+        if self.drawing_window != keeper
             && self.tabs.get(self.active).map(|t| t.id) == Some(tab_id)
         {
             let space = self.active_space;
@@ -6042,6 +6052,52 @@ impl App {
                 self.active_space = tab_spaces[next];
             }
         }
+    }
+
+    /// Put a tab in another window's front, taking it from wherever it was.
+    /// Its pages move with it when that window next draws.
+    pub fn move_tab_to_window(&mut self, tab_id: u64, window: u64) {
+        let Some(idx) = self.tab_index_by_id(tab_id) else {
+            return;
+        };
+        if window != self.drawing_window && !self.window_states.contains_key(&window) {
+            return;
+        }
+        let space = self.tabs[idx].space;
+        self.move_other_windows_off(tab_id, window);
+        if window == self.drawing_window {
+            self.active = idx;
+            self.active_space = space;
+        } else if let Some(state) = self.window_states.get_mut(&window) {
+            state.active_id = tab_id;
+            state.active_space = space;
+        }
+        // The tab keeps saying where its pages are until the receiving
+        // window draws; that draw moves them (see `sync_webview`).
+        self.session_dirty = true;
+        self.repaint.request_repaint();
+    }
+
+    /// The INZONE window at a screen point (in points), if any.
+    pub fn window_at_screen(&self, ctx: &egui::Context, screen: Pos2) -> Option<u64> {
+        let viewports = ctx.input(|i| i.raw.viewports.clone());
+        let mut ids: Vec<u64> = self.window_states.keys().copied().collect();
+        if !ids.contains(&self.drawing_window) {
+            ids.push(self.drawing_window);
+        }
+        for id in ids {
+            let vp = if id == 0 {
+                egui::ViewportId::ROOT
+            } else {
+                egui::ViewportId::from_hash_of(("inzone-window", id))
+            };
+            if let Some(inner) = viewports.get(&vp).and_then(|info| info.inner_rect) {
+                if inner.contains(screen) {
+                    return Some(id);
+                }
+            }
+        }
+        None
     }
 
     /// Open a second (or third...) window showing this tab.
@@ -6130,6 +6186,11 @@ impl App {
             if vctx.input(|i| i.viewport().close_requested()) {
                 close = true;
             } else {
+                // A tab moved in here may never have been loaded in this
+                // window: give its page a view.
+                if !self.tabs[self.active].is_blank() {
+                    self.ensure_tab_panes(self.active);
+                }
                 self.handle_egui_keys(&vctx);
                 self.poll_active_url();
                 self.poll_engine_suggestions();

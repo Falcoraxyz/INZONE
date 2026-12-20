@@ -830,6 +830,16 @@ fn drop_dragged_tab(app: &mut App, ui: &Ui) {
     let Some(pointer) = ui.ctx().pointer_interact_pos() else {
         return;
     };
+    // Let go over another window: that window takes the tab.
+    if let Some(inner) = ui.ctx().input(|i| i.viewport().inner_rect) {
+        let screen = pos2(inner.min.x + pointer.x, inner.min.y + pointer.y);
+        if let Some(target) = app.window_at_screen(ui.ctx(), screen) {
+            if target != app.drawing_window {
+                app.move_tab_to_window(drag_id, target);
+                return;
+            }
+        }
+    }
     // Dropped on a workspace row: the tab moves into that workspace.
     let rows = app.space_row_rects.clone();
     if let Some(space_id) = crate::app::space_drop_target(&rows, pointer) {
