@@ -10,6 +10,7 @@ use eframe::egui::{
 use crate::app::{
     App, FieldMode, PANE_GAP, PaneNode, Panel, SplitDir, dividers, layout_rects, node_at_mut,
 };
+use crate::i18n;
 use crate::theme::{self, Palette, family_semibold};
 use crate::ui::panels;
 use crate::widgets::{self, FieldLook, Icon};
@@ -421,11 +422,11 @@ fn draw_home(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
     let field_rect = Rect::from_min_size(pos2(x, top), vec2(w, FIELD_HOME_H));
 
     let private = app.is_private_active();
-    let word = if private { "PRIVATE" } else { "INZONE" };
+    let word = if private { i18n::tr("PRIVATE") } else { "INZONE" };
     let tagline = if private {
-        "leaves nothing in your history · closes clean"
+        i18n::tr("leaves nothing in your history · closes clean")
     } else {
-        "a quiet browser · type an address or a few words"
+        i18n::tr("a quiet browser · type an address or a few words")
     };
     let head_size = if compact { 18.0 } else { 24.0 };
     let head_font = FontId::new(head_size, family_semibold());
@@ -469,16 +470,16 @@ fn draw_home(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
     }
 
     let hint = if app.field_mode() == FieldMode::TabSwitch {
-        "switch to a tab"
+        i18n::tr("switch to a tab")
     } else {
-        "search or enter address"
+        i18n::tr("search or enter address")
     };
     let _ = draw_field_ui(app, ui, pal, field_rect, hint, 4, rect.bottom() - 6.0);
     if app.field_mode() == FieldMode::TabSwitch && app.field.suggestions.is_empty() {
         ui.painter().text(
             pos2(field_rect.center().x, field_rect.bottom() + 24.0),
             Align2::CENTER_CENTER,
-            "no tabs to switch to",
+            i18n::tr("no tabs to switch to"),
             FontId::new(11.5, FontFamily::Proportional),
             pal.faint,
         );
@@ -489,13 +490,13 @@ fn draw_home(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
         let hint_font = FontId::new(11.0, FontFamily::Proportional);
         let lines: [&str; 2] = if private {
             [
-                "[ctrl+t] new tab   [ctrl+l] address   [ctrl+shift+t] reopen closed",
-                "[ctrl+k] switch tab   [ctrl+,] settings",
+                i18n::tr("[ctrl+t] new tab   [ctrl+l] address   [ctrl+shift+t] reopen closed"),
+                i18n::tr("[ctrl+k] switch tab   [ctrl+,] settings"),
             ]
         } else {
             [
-                "[ctrl+t] new tab   [ctrl+shift+n] private   [ctrl+l] address",
-                "[ctrl+k] switch tab   [ctrl+shift+h] hide something   [ctrl+,] settings",
+                i18n::tr("[ctrl+t] new tab   [ctrl+shift+n] private   [ctrl+l] address"),
+                i18n::tr("[ctrl+k] switch tab   [ctrl+shift+h] hide something   [ctrl+,] settings"),
             ]
         };
         for (i, line) in lines.iter().enumerate() {
@@ -519,18 +520,18 @@ fn draw_field_drawer(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
     let field_rect = Rect::from_min_size(pos2(x, top), vec2(w, FIELD_DRAWER_H));
 
     let hint = if app.field_mode() == FieldMode::TabSwitch {
-        "switch to a tab"
+        i18n::tr("switch to a tab")
     } else {
-        "search or enter address"
+        i18n::tr("search or enter address")
     };
     draw_field_ui(app, ui, pal, field_rect, hint, 4, rect.bottom() - 6.0);
 
     // A quiet line under the drawer says how to leave it.
     let font = FontId::new(11.0, FontFamily::Proportional);
     let note = if app.field_mode() == FieldMode::TabSwitch {
-        "[enter] switch to the tab   [esc] put it away"
+        i18n::tr("[enter] switch to the tab   [esc] put it away")
     } else {
-        "[enter] open   [esc] put it away"
+        i18n::tr("[enter] open   [esc] put it away")
     };
     ui.painter().text(
         pos2(field_rect.center().x, field_rect.bottom() + 14.0 + list_height(app.field.suggestions.len())),
@@ -551,18 +552,31 @@ fn draw_consent_strip(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) -> 
             return 0.0;
         };
         match &call.request {
-            crate::control::Request::OpenUrl { url } => format!("open {url}"),
-            crate::control::Request::SwitchTab { id } => format!("switch to tab {id}"),
-            crate::control::Request::CloseTab { id } => format!("close tab {id}"),
-            crate::control::Request::ClickElement { selector } => format!("click {selector}"),
-            crate::control::Request::TypeText { selector, text } => format!(
-                "type \"{}\" into {selector}",
-                text.chars().take(40).collect::<String>()
-            ),
-            crate::control::Request::ScrollPage { down } => {
-                format!("scroll {} the page", if *down { "down" } else { "up" })
+            crate::control::Request::OpenUrl { url } => {
+                format!("{} {url}", i18n::tr("open"))
             }
-            _ => "read the page".to_string(),
+            crate::control::Request::SwitchTab { id } => {
+                format!("{} {id}", i18n::tr("switch to tab"))
+            }
+            crate::control::Request::CloseTab { id } => {
+                format!("{} {id}", i18n::tr("close tab"))
+            }
+            crate::control::Request::ClickElement { selector } => {
+                format!("{} {selector}", i18n::tr("click"))
+            }
+            crate::control::Request::TypeText { selector, text } => format!(
+                "{} \"{}\" {} {selector}",
+                i18n::tr("type"),
+                text.chars().take(40).collect::<String>(),
+                i18n::tr("into")
+            ),
+            crate::control::Request::ScrollPage { down } => format!(
+                "{} {} {}",
+                i18n::tr("scroll"),
+                i18n::tr("the page"),
+                i18n::tr(if *down { "down" } else { "up" })
+            ),
+            _ => i18n::tr("read the page").to_string(),
         }
     };
     ui.painter().rect_filled(
@@ -578,7 +592,7 @@ fn draw_consent_strip(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) -> 
         Icon::Warning,
         pal.warning,
     );
-    let title = "An agent asks to";
+    let title = i18n::tr("An agent asks to");
     let title_font = FontId::new(12.5, family_semibold());
     ui.painter().text(
         pos2(rect.left() + 44.0, cy),
@@ -610,10 +624,10 @@ fn draw_consent_strip(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) -> 
         FontId::new(12.0, FontFamily::Proportional),
         pal.muted,
     );
-    if widgets::quiet_button(ui, deny_rect, "consent_deny", "Deny", pal).clicked() {
+    if widgets::quiet_button(ui, deny_rect, "consent_deny", i18n::tr("Deny"), pal).clicked() {
         app.allow_pending_consent(false, ui.ctx());
     }
-    if widgets::quiet_button(ui, allow_rect, "consent_allow", "Allow", pal).clicked() {
+    if widgets::quiet_button(ui, allow_rect, "consent_allow", i18n::tr("Allow"), pal).clicked() {
         app.allow_pending_consent(true, ui.ctx());
     }
     CONSENT_H
@@ -658,7 +672,7 @@ fn draw_find_strip(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) -> f32
         id,
         field_rect,
         &mut app.find.query,
-        "Find in page",
+        i18n::tr("Find in page"),
         &look,
         Some(Icon::Search),
         focused,
@@ -703,7 +717,7 @@ fn draw_find_strip(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) -> f32
         pal,
         prev_color,
         15.0,
-        Some("Previous match (Shift+Enter)"),
+        Some(i18n::tr("Previous match (Shift+Enter)")),
     );
     if prev.clicked() {
         app.find_step(-1);
@@ -717,7 +731,7 @@ fn draw_find_strip(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) -> f32
         pal,
         next_color,
         15.0,
-        Some("Next match (Enter)"),
+        Some(i18n::tr("Next match (Enter)")),
     );
     if next.clicked() {
         app.find_step(1);
@@ -730,7 +744,7 @@ fn draw_find_strip(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) -> f32
         pal,
         pal.muted,
         14.0,
-        Some("Close find (Esc)"),
+        Some(i18n::tr("Close find (Esc)")),
     );
     if close.clicked() {
         app.close_find(&ctx);
@@ -755,7 +769,7 @@ fn draw_hide_strip(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) -> f32
         Icon::Hide,
         pal.ink,
     );
-    let title = "Hide something";
+    let title = i18n::tr("Hide something");
     let title_font = FontId::new(13.5, family_semibold());
     ui.painter().text(
         pos2(rect.left() + 44.0, cy),
@@ -769,7 +783,7 @@ fn draw_hide_strip(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) -> f32
         .layout_no_wrap(title.to_string(), title_font, pal.ink)
         .rect
         .width();
-    let detail = "Click anything on the page to make it gone from this site, before it can appear again.";
+    let detail = i18n::tr("Click anything on the page to make it gone from this site, before it can appear again.");
     let detail_font = FontId::new(12.5, FontFamily::Proportional);
     let cancel_rect = Rect::from_center_size(pos2(rect.right() - 48.0, cy), vec2(70.0, 28.0));
     let detail_left = rect.left() + 44.0 + title_w + 14.0;
@@ -784,7 +798,7 @@ fn draw_hide_strip(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) -> f32
             pal.muted,
         );
     }
-    let cancel = widgets::quiet_button(ui, cancel_rect, "hide_cancel", "Cancel", pal);
+    let cancel = widgets::quiet_button(ui, cancel_rect, "hide_cancel", i18n::tr("Cancel"), pal);
     if cancel.clicked() {
         app.cancel_hide(true, &ctx);
     }

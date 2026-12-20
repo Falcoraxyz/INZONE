@@ -6,6 +6,7 @@ use eframe::egui::{
 };
 
 use crate::app::{App, Panel};
+use crate::i18n;
 use crate::logic;
 use crate::theme::{Palette, family_semibold};
 use crate::widgets::{self, Icon};
@@ -16,26 +17,26 @@ fn mode_of(app: &App, pal: &Palette) -> (&'static str, Color32) {
     if app.prefix.is_some() {
         ("PREFIX", pal.warning)
     } else if app.hide.active {
-        ("HIDE", pal.warning)
+        (i18n::tr("HIDE"), pal.warning)
     } else if app.field.tab_switch {
-        ("TABS", pal.mauve)
+        (i18n::tr("TABS"), pal.mauve)
     } else if app.field.open {
         if logic::palette_query(&app.field.text).is_some() {
             ("CMD", pal.mauve)
         } else {
-            ("FIELD", pal.accent)
+            (i18n::tr("FIELD"), pal.accent)
         }
     } else if app.find.open {
-        ("FIND", pal.warning)
+        (i18n::tr("FIND"), pal.warning)
     } else {
         match app.panel {
             Panel::None => ("NORMAL", pal.accent),
             Panel::Menu => ("MENU", pal.accent),
-            Panel::Bookmarks => ("BOOKMARKS", pal.accent),
-            Panel::History => ("HISTORY", pal.accent),
-            Panel::Downloads => ("DOWNLOADS", pal.accent),
-            Panel::Settings => ("SETTINGS", pal.accent),
-            Panel::HiddenHere => ("HIDDEN", pal.accent),
+            Panel::Bookmarks => (i18n::tr("BOOKMARKS"), pal.accent),
+            Panel::History => (i18n::tr("HISTORY"), pal.accent),
+            Panel::Downloads => (i18n::tr("DOWNLOADS"), pal.accent),
+            Panel::Settings => (i18n::tr("SETTINGS"), pal.accent),
+            Panel::HiddenHere => (i18n::tr("HIDDEN"), pal.accent),
         }
     }
 }
@@ -117,13 +118,13 @@ pub fn draw(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
     let url_max = (rect.right() - right_reserved - left).max(20.0);
     let (text, color) = if app.prefix.is_some() {
         (
-            "| split right · - split down · h/j/k/l focus · x close pane · c new tab · w close tab · esc"
+            i18n::tr("| split right · - split down · h/j/k/l focus · x close pane · c new tab · w close tab · esc")
                 .to_string(),
             pal.warning,
         )
     } else {
         let url = if app.is_blank_active() {
-            "new tab".to_string()
+            i18n::tr("new tab").to_string()
         } else {
             app.current_url()
         };

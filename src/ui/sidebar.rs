@@ -9,6 +9,7 @@ use eframe::egui::{
 use crate::app::{
     App, ContextMenu, CtxAct, MenuTarget, Panel, context_rows, group_color,
 };
+use crate::i18n;
 use crate::logic;
 use crate::theme::{self, Palette, family_semibold};
 use crate::ui::{BOTTOM_BAR_H, TITLE_ROW_H};
@@ -100,7 +101,7 @@ fn draw_captions(app: &mut App, ui: &mut Ui, right: f32, top: f32, height: f32, 
             pal.muted
         };
         widgets::draw_icon(ui.painter(), r.center(), 15.0, icon, color);
-        let hit = widgets::with_label(hit.on_hover_text(tip), tip);
+        let hit = widgets::with_label(hit.on_hover_text(i18n::tr(tip)), i18n::tr(tip));
         if hit.clicked() {
             match slot {
                 0 => ui
@@ -178,7 +179,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
         ui.painter().text(
             pos2(label.left() + 4.0, label.center().y),
             Align2::LEFT_CENTER,
-            "workspaces",
+            i18n::tr("workspaces"),
             FontId::new(9.5, family_semibold()),
             pal.faint,
         );
@@ -198,7 +199,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
             Icon::Plus,
             if plus_hit.hovered() { pal.ink } else { pal.muted },
         );
-        let plus_hit = plus_hit.on_hover_text("New workspace");
+        let plus_hit = plus_hit.on_hover_text(i18n::tr("New workspace"));
         if plus_hit.clicked() {
             space_action = Some(SpaceAction::New);
         }
@@ -215,7 +216,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
                 ui.scope_id().with(("space_row", space.id)),
                 Sense::click_and_drag(),
             );
-            let hit = widgets::with_label(hit, format!("Workspace {}", space.name));
+            let hit = widgets::with_label(hit, format!("{} {}", i18n::tr("Workspace"), space.name));
             if hit.drag_started() {
                 app.drag_space = Some(space.id);
             }
@@ -341,7 +342,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
                     Icon::Close,
                     if close_hit.hovered() { pal.ink } else { pal.muted },
                 );
-                let close_hit = close_hit.on_hover_text("Close workspace");
+                let close_hit = close_hit.on_hover_text(i18n::tr("Close workspace"));
                 if close_hit.clicked() {
                     space_action = Some(SpaceAction::Close(space.id));
                     handled = true;
@@ -497,7 +498,9 @@ pub fn draw(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
         rows.push(SideRow::Tab(RowInfo {
             id: t.id,
             number: n + 1,
-            title: if t.title().trim().is_empty() {
+            title: if t.is_blank() {
+                i18n::tr("New Tab").to_string()
+            } else if t.title().trim().is_empty() {
                 logic::title_from_url(t.url())
             } else {
                 t.title().to_string()
@@ -561,7 +564,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
                 }
                 // New tab row, always after the last tab.
                 let (nt_rect, nt_resp) = ui.allocate_exact_size(vec2(row_w, ROW_H), Sense::click());
-                let nt_resp = widgets::with_label(nt_resp, "New tab");
+                let nt_resp = widgets::with_label(nt_resp, i18n::tr("New tab"));
                 if nt_resp.hovered() {
                     ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
                     ui.painter().rect_filled(
@@ -580,7 +583,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
                 ui.painter().text(
                     pos2(nt_rect.left() + 36.0, nt_rect.center().y),
                     Align2::LEFT_CENTER,
-                    "New tab",
+                    i18n::tr("New tab"),
                     FontId::new(13.0, FontFamily::Proportional),
                     pal.muted,
                 );
@@ -907,7 +910,7 @@ fn draw_activity(
     ui.painter().text(
         pos2(x0, top + 8.0),
         Align2::LEFT_CENTER,
-        "activity",
+        i18n::tr("activity"),
         FontId::new(9.5, family_semibold()),
         pal.faint,
     );
@@ -1257,7 +1260,7 @@ fn draw_tab_row(
             if hit.hovered() { pal.ink } else { color },
         );
         let tip = if info.muted { "Unmute tab" } else { "Mute tab" };
-        let hit = widgets::with_label(hit.on_hover_text(tip), tip);
+        let hit = widgets::with_label(hit.on_hover_text(i18n::tr(tip)), i18n::tr(tip));
         if hit.clicked() {
             let ctx = ui.ctx().clone();
             if let Some(idx) = app.tab_index_by_id(info.id) {
@@ -1294,7 +1297,7 @@ fn draw_tab_row(
             Icon::Close,
             if close_hit.hovered() { pal.ink } else { pal.muted },
         );
-        let close_hit = widgets::with_label(close_hit.on_hover_text("Close tab"), "Close tab");
+        let close_hit = widgets::with_label(close_hit.on_hover_text(i18n::tr("Close tab")), i18n::tr("Close tab"));
         if close_hit.clicked() {
             let ctx = ui.ctx().clone();
             if let Some(idx) = app.tab_index_by_id(info.id) {
@@ -1341,7 +1344,7 @@ fn draw_bottom_bar(app: &mut App, ui: &mut Ui, rect: Rect, cy: f32, pal: &Palett
         Icon::Menu,
         app.panel == Panel::Menu,
         pal,
-        "Menu",
+        i18n::tr("Menu"),
     );
     if menu_hit.clicked() {
         let ctx = ui.ctx().clone();
@@ -1367,16 +1370,16 @@ fn draw_bottom_bar(app: &mut App, ui: &mut Ui, rect: Rect, cy: f32, pal: &Palett
             _ => false,
         };
         let (icon, tip, panel) = match salt {
-            "side_settings" => (Icon::Settings, "Settings (Ctrl+,)", Panel::Settings),
-            "side_downloads" => (Icon::Download, "Downloads (Ctrl+J)", Panel::Downloads),
-            "side_history" => (Icon::History, "History (Ctrl+H)", Panel::History),
+            "side_settings" => (Icon::Settings, i18n::tr("Settings (Ctrl+,)"), Panel::Settings),
+            "side_downloads" => (Icon::Download, i18n::tr("Downloads (Ctrl+J)"), Panel::Downloads),
+            "side_history" => (Icon::History, i18n::tr("History (Ctrl+H)"), Panel::History),
             _ => (
                 if app.is_current_bookmarked() {
                     Icon::BookmarkFilled
                 } else {
                     Icon::Bookmark
                 },
-                "Bookmarks",
+                i18n::tr("Bookmarks"),
                 Panel::Bookmarks,
             ),
         };
@@ -1465,7 +1468,7 @@ pub fn draw_collapsed(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
         app.logo.as_ref(),
         if logo_hit.hovered() { pal.ink } else { pal.muted },
     );
-    let logo_hit = logo_hit.on_hover_text("Show the column (Tab)");
+    let logo_hit = logo_hit.on_hover_text(i18n::tr("Show the column (Tab)"));
     if logo_hit.clicked() {
         let ctx = ui.ctx().clone();
         app.set_sidebar_visible(true, &ctx);
@@ -1527,7 +1530,13 @@ pub fn draw_collapsed(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
         let title = app
             .tabs
             .get(app.active)
-            .map(|t| t.title().to_string())
+            .map(|t| {
+                if t.is_blank() {
+                    i18n::tr("New Tab").to_string()
+                } else {
+                    t.title().to_string()
+                }
+            })
             .unwrap_or_else(|| "INZONE".into());
         let font = FontId::new(12.5, FontFamily::Proportional);
         let text = widgets::truncate_to_width(

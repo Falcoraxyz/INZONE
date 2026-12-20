@@ -9,6 +9,7 @@ use eframe::egui::{
 };
 
 use crate::app::{APP_NAME, App, Panel, VERSION};
+use crate::i18n::{self, Lang};
 use crate::logic::SearchEngine;
 use crate::store::ThemePref;
 use crate::theme::{self, Palette, family_semibold};
@@ -32,6 +33,8 @@ fn panel_header(
     pal: &Palette,
 ) -> f32 {
     let ctx = ui.ctx().clone();
+    let title = i18n::tr_any(title);
+    let subtitle = i18n::tr_any(subtitle);
     ui.painter().text(
         pos2(x, y + 36.0),
         Align2::LEFT_CENTER,
@@ -64,7 +67,7 @@ fn panel_header(
         Icon::Close,
         if hit.hovered() { pal.ink } else { pal.muted },
     );
-    let hit = hit.on_hover_text("Close (Esc)");
+    let hit = hit.on_hover_text(i18n::tr("Close (Esc)"));
     if hit.clicked() {
         app.close_panel(&ctx);
     }
@@ -268,25 +271,25 @@ fn draw_menu(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
     let pinned = app.tabs[app.active].pinned;
 
     let rows = vec![
-        MenuRow { icon: Icon::Plus, label: "New tab".into(), shortcut: "Ctrl+T", enabled: true, act: MenuAct::NewTab, sep_after: false },
-        MenuRow { icon: Icon::Private, label: "New private tab".into(), shortcut: "Ctrl+Shift+N", enabled: true, act: MenuAct::NewPrivate, sep_after: true },
-        MenuRow { icon: Icon::Back, label: "Back".into(), shortcut: "Alt+←", enabled: can_back, act: MenuAct::Back, sep_after: false },
-        MenuRow { icon: Icon::Forward, label: "Forward".into(), shortcut: "Alt+→", enabled: can_forward, act: MenuAct::Forward, sep_after: false },
-        MenuRow { icon: Icon::Search, label: "Reload".into(), shortcut: "Ctrl+R", enabled: has_page, act: MenuAct::Reload, sep_after: false },
-        MenuRow { icon: Icon::Search, label: "Find in page".into(), shortcut: "Ctrl+F", enabled: has_page, act: MenuAct::Find, sep_after: false },
-        MenuRow { icon: Icon::Reader, label: if reading { "Exit reading mode".into() } else { "Reading mode".into() }, shortcut: "Ctrl+Shift+R", enabled: has_page, act: MenuAct::Reading, sep_after: false },
-        MenuRow { icon: Icon::External, label: "Float the video".into(), shortcut: "Ctrl+Shift+P", enabled: has_page, act: MenuAct::FloatVideo, sep_after: false },
-        MenuRow { icon: Icon::Hide, label: "Hide something".into(), shortcut: "Ctrl+Shift+H", enabled: has_page, act: MenuAct::Hide, sep_after: false },
-        MenuRow { icon: Icon::Shield, label: "What is hidden here".into(), shortcut: "Ctrl+Shift+U", enabled: has_page, act: MenuAct::HiddenHere, sep_after: true },
-        MenuRow { icon: if bookmarked { Icon::BookmarkFilled } else { Icon::Bookmark }, label: if bookmarked { "Remove bookmark".into() } else { "Bookmark this page".into() }, shortcut: "Ctrl+B", enabled: has_page, act: MenuAct::Bookmark, sep_after: false },
-        MenuRow { icon: Icon::Tab, label: if pinned { "Unpin tab".into() } else { "Pin tab".into() }, shortcut: "", enabled: has_page, act: MenuAct::Pin, sep_after: false },
-        MenuRow { icon: Icon::Copy, label: "Duplicate tab".into(), shortcut: "Ctrl+D", enabled: has_page, act: MenuAct::Duplicate, sep_after: false },
-        MenuRow { icon: Icon::Close, label: "Close tab".into(), shortcut: "Ctrl+W", enabled: true, act: MenuAct::CloseTab, sep_after: true },
-        MenuRow { icon: Icon::Bookmark, label: "Bookmarks".into(), shortcut: "", enabled: true, act: MenuAct::BookmarksPanel, sep_after: false },
-        MenuRow { icon: Icon::History, label: "History".into(), shortcut: "Ctrl+H", enabled: true, act: MenuAct::HistoryPanel, sep_after: false },
-        MenuRow { icon: Icon::Download, label: "Downloads".into(), shortcut: "Ctrl+J", enabled: true, act: MenuAct::DownloadsPanel, sep_after: false },
-        MenuRow { icon: Icon::Settings, label: "Settings".into(), shortcut: "Ctrl+,", enabled: true, act: MenuAct::SettingsPanel, sep_after: true },
-        MenuRow { icon: Icon::Folder, label: "Open downloads folder".into(), shortcut: "", enabled: true, act: MenuAct::OpenDownloadsFolder, sep_after: false },
+        MenuRow { icon: Icon::Plus, label: i18n::tr("New tab").into(), shortcut: "Ctrl+T", enabled: true, act: MenuAct::NewTab, sep_after: false },
+        MenuRow { icon: Icon::Private, label: i18n::tr("New private tab").into(), shortcut: "Ctrl+Shift+N", enabled: true, act: MenuAct::NewPrivate, sep_after: true },
+        MenuRow { icon: Icon::Back, label: i18n::tr("Back").into(), shortcut: "Alt+←", enabled: can_back, act: MenuAct::Back, sep_after: false },
+        MenuRow { icon: Icon::Forward, label: i18n::tr("Forward").into(), shortcut: "Alt+→", enabled: can_forward, act: MenuAct::Forward, sep_after: false },
+        MenuRow { icon: Icon::Search, label: i18n::tr("Reload").into(), shortcut: "Ctrl+R", enabled: has_page, act: MenuAct::Reload, sep_after: false },
+        MenuRow { icon: Icon::Search, label: i18n::tr("Find in page").into(), shortcut: "Ctrl+F", enabled: has_page, act: MenuAct::Find, sep_after: false },
+        MenuRow { icon: Icon::Reader, label: if reading { i18n::tr("Exit reading mode").into() } else { i18n::tr("Reading mode").into() }, shortcut: "Ctrl+Shift+R", enabled: has_page, act: MenuAct::Reading, sep_after: false },
+        MenuRow { icon: Icon::External, label: i18n::tr("Float the video").into(), shortcut: "Ctrl+Shift+P", enabled: has_page, act: MenuAct::FloatVideo, sep_after: false },
+        MenuRow { icon: Icon::Hide, label: i18n::tr("Hide something").into(), shortcut: "Ctrl+Shift+H", enabled: has_page, act: MenuAct::Hide, sep_after: false },
+        MenuRow { icon: Icon::Shield, label: i18n::tr("What is hidden here").into(), shortcut: "Ctrl+Shift+U", enabled: has_page, act: MenuAct::HiddenHere, sep_after: true },
+        MenuRow { icon: if bookmarked { Icon::BookmarkFilled } else { Icon::Bookmark }, label: if bookmarked { i18n::tr("Remove bookmark").into() } else { i18n::tr("Bookmark this page").into() }, shortcut: "Ctrl+B", enabled: has_page, act: MenuAct::Bookmark, sep_after: false },
+        MenuRow { icon: Icon::Tab, label: if pinned { i18n::tr("Unpin tab").into() } else { i18n::tr("Pin tab").into() }, shortcut: "", enabled: has_page, act: MenuAct::Pin, sep_after: false },
+        MenuRow { icon: Icon::Copy, label: i18n::tr("Duplicate tab").into(), shortcut: "Ctrl+D", enabled: has_page, act: MenuAct::Duplicate, sep_after: false },
+        MenuRow { icon: Icon::Close, label: i18n::tr("Close tab").into(), shortcut: "Ctrl+W", enabled: true, act: MenuAct::CloseTab, sep_after: true },
+        MenuRow { icon: Icon::Bookmark, label: i18n::tr("Bookmarks").into(), shortcut: "", enabled: true, act: MenuAct::BookmarksPanel, sep_after: false },
+        MenuRow { icon: Icon::History, label: i18n::tr("History").into(), shortcut: "Ctrl+H", enabled: true, act: MenuAct::HistoryPanel, sep_after: false },
+        MenuRow { icon: Icon::Download, label: i18n::tr("Downloads").into(), shortcut: "Ctrl+J", enabled: true, act: MenuAct::DownloadsPanel, sep_after: false },
+        MenuRow { icon: Icon::Settings, label: i18n::tr("Settings").into(), shortcut: "Ctrl+,", enabled: true, act: MenuAct::SettingsPanel, sep_after: true },
+        MenuRow { icon: Icon::Folder, label: i18n::tr("Open downloads folder").into(), shortcut: "", enabled: true, act: MenuAct::OpenDownloadsFolder, sep_after: false },
     ];
 
     let body_rect = Rect::from_min_max(
@@ -440,9 +443,9 @@ fn site_tint(url: &str, dark: bool) -> Color32 {
 fn draw_bookmarks(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
     let ctx = ui.ctx().clone();
     let sub = match app.bookmarks.len() {
-        0 => "Nothing saved yet".to_string(),
-        1 => "1 saved page".to_string(),
-        n => format!("{n} saved pages"),
+        0 => i18n::tr("Nothing saved yet").to_string(),
+        1 => i18n::tr("1 saved page").to_string(),
+        n => format!("{n} {}", i18n::tr("saved pages")),
     };
     let header_bottom = panel_header(
         app,
@@ -478,13 +481,13 @@ fn draw_bookmarks(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
     let import_rect = Rect::from_min_size(pos2(export_rect.left() - 80.0, btn_y), vec2(76.0, btn_h));
     let folder_rect = Rect::from_min_size(pos2(import_rect.left() - 90.0, btn_y), vec2(86.0, btn_h));
     let mut make_folder = false;
-    if widgets::quiet_button(ui, folder_rect, "new_folder", "New folder", pal).clicked() {
+    if widgets::quiet_button(ui, folder_rect, "new_folder", i18n::tr("New folder"), pal).clicked() {
         make_folder = true;
     }
-    if widgets::quiet_button(ui, import_rect, "import_bookmarks", "Import", pal).clicked() {
+    if widgets::quiet_button(ui, import_rect, "import_bookmarks", i18n::tr("Import"), pal).clicked() {
         app.import_bookmarks(&ctx);
     }
-    if widgets::quiet_button(ui, export_rect, "export_bookmarks", "Export", pal).clicked() {
+    if widgets::quiet_button(ui, export_rect, "export_bookmarks", i18n::tr("Export"), pal).clicked() {
         app.export_bookmarks(&ctx);
     }
 
@@ -940,9 +943,9 @@ fn draw_history(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
     let ctx = ui.ctx().clone();
     let count = app.history.len();
     let sub = match count {
-        0 => "No pages visited yet".to_string(),
-        1 => "1 page".to_string(),
-        n => format!("{n} pages"),
+        0 => i18n::tr("No pages visited yet").to_string(),
+        1 => i18n::tr("1 page").to_string(),
+        n => format!("{n} {}", i18n::tr("pages")),
     };
 
     // What the search says, before its field is drawn: the Clear action
@@ -978,11 +981,11 @@ fn draw_history(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
             );
         }
         let label = if app.confirm_clear_history {
-            "Click again to clear"
+            i18n::tr("Click again to clear")
         } else if searching {
-            "Clear matching"
+            i18n::tr("Clear matching")
         } else {
-            "Clear history"
+            i18n::tr("Clear history")
         };
         ui.painter().text(
             clear_rect.center(),
@@ -1118,9 +1121,9 @@ fn draw_history(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
 fn draw_downloads(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
     let ctx = ui.ctx().clone();
     let sub = match app.downloads.len() {
-        0 => "Files land in your Downloads folder".to_string(),
-        1 => "1 download".to_string(),
-        n => format!("{n} downloads"),
+        0 => i18n::tr("Files land in your Downloads folder").to_string(),
+        1 => i18n::tr("1 download").to_string(),
+        n => format!("{n} {}", i18n::tr("downloads")),
     };
     let open_w = 108.0;
     let close_right = rect.right() - PAD_X;
@@ -1138,7 +1141,7 @@ fn draw_downloads(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
         &sub,
         pal,
     );
-    let open_hit = widgets::quiet_button(ui, open_rect, "open_downloads_folder", "Open folder", pal);
+    let open_hit = widgets::quiet_button(ui, open_rect, "open_downloads_folder", i18n::tr("Open folder"), pal);
     if open_hit.clicked() {
         let dir = app.store.downloads_dir.to_string_lossy().to_string();
         app.open_external_path(&dir, false, &ctx);
@@ -1149,7 +1152,7 @@ fn draw_downloads(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
             pos2(open_rect.left() - 8.0 - 55.0, open_rect.center().y),
             vec2(110.0, 30.0),
         );
-        if widgets::quiet_button(ui, clear_rect, "clear_finished_downloads", "Clear finished", pal)
+        if widgets::quiet_button(ui, clear_rect, "clear_finished_downloads", i18n::tr("Clear finished"), pal)
             .clicked()
         {
             app.clear_finished_downloads();
@@ -1294,8 +1297,8 @@ fn draw_hidden(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
     let (site, selectors) = app.hidden_selectors_here();
     let private = app.is_private_active();
     let sub = match &site {
-        Some(s) => format!("Rules for {s}, applied before the page paints"),
-        None => "Hide anything, for good".to_string(),
+        Some(s) => format!("{} {s}, {}", i18n::tr("Rules for"), i18n::tr("applied before the page paints")),
+        None => i18n::tr("Hide anything, for good").to_string(),
     };
     let header_bottom = panel_header(
         app,
@@ -1383,12 +1386,12 @@ fn slot(ui: &mut Ui, h: f32, inner_w: f32, offset: f32) -> Rect {
     Rect::from_min_size(pos2(alloc.left() + offset, alloc.top()), vec2(inner_w, h))
 }
 
-fn section_heading(ui: &mut Ui, inner_w: f32, offset: f32, text: &str, pal: &Palette) -> Rect {
+fn section_heading(ui: &mut Ui, inner_w: f32, offset: f32, text: &'static str, pal: &Palette) -> Rect {
     let r = slot(ui, 34.0, inner_w, offset);
     ui.painter().text(
         pos2(r.left() + 4.0, r.bottom() - 12.0),
         Align2::LEFT_CENTER,
-        text.to_uppercase(),
+        i18n::tr(text).to_uppercase(),
         FontId::new(11.0, family_semibold()),
         pal.muted,
     );
@@ -1473,7 +1476,11 @@ fn hairline_row(ui: &Ui, r: Rect, pal: &Palette) {
     );
 }
 
-fn two_line_label(ui: &Ui, left: f32, r: Rect, title: &str, subtitle: &str, pal: &Palette, max_w: f32) {
+fn two_line_label(ui: &Ui, left: f32, r: Rect, title: &'static str, subtitle: &'static str, pal: &Palette, max_w: f32) {
+    two_line_label_text(ui, left, r, i18n::tr(title), i18n::tr(subtitle), pal, max_w);
+}
+
+fn two_line_label_text(ui: &Ui, left: f32, r: Rect, title: &str, subtitle: &str, pal: &Palette, max_w: f32) {
     let title_font = FontId::new(14.0, FontFamily::Proportional);
     let sub_font = FontId::new(12.0, FontFamily::Proportional);
     let title_text = widgets::truncate_to_width(ui.painter(), title, &title_font, pal.ink, max_w);
@@ -1488,6 +1495,7 @@ fn two_line_label(ui: &Ui, left: f32, r: Rect, title: &str, subtitle: &str, pal:
 
 enum SettingsAct {
     Theme(ThemePref),
+    Language(Lang),
     Engine(SearchEngine),
     Suggestions(bool),
     EngineSuggestions(bool),
@@ -1552,11 +1560,29 @@ fn draw_settings(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
                     Rect::from_min_size(pos2(r.right() - ctrl_w, r.top() + 18.0), vec2(ctrl_w, 34.0))
                 };
                 let label_w = if stacked { inner_w - 8.0 } else { (ctrl.left() - 18.0 - (r.left() + 4.0)).max(60.0) };
-                two_line_label(ui, r.left() + 4.0, r, "Theme", "The frame and the pages follow.", pal, label_w);
-                let labels: Vec<&str> = ThemePref::ALL.iter().map(|t| t.label()).collect();
+                two_line_label(ui, r.left() + 4.0, r, i18n::tr("Theme"), i18n::tr("The frame and the pages follow."), pal, label_w);
+                let labels: Vec<&str> = ThemePref::ALL.iter().map(|t| i18n::tr(t.label())).collect();
                 let sel = ThemePref::ALL.iter().position(|t| *t == app.prefs.theme).unwrap_or(0);
                 if let Some(i) = segmented(ui, ctrl, "theme_seg", &labels, sel, pal) {
                     actions.push(SettingsAct::Theme(ThemePref::ALL[i]));
+                }
+                hairline_row(ui, r, pal);
+            }
+            {
+                let h = if stacked { 104.0 } else { 70.0 };
+                let r = slot(ui, h, inner_w, offset);
+                let ctrl_w = if stacked { inner_w } else { 246.0f32.min(inner_w * 0.5) };
+                let ctrl = if stacked {
+                    Rect::from_min_size(pos2(r.left(), r.top() + 60.0), vec2(ctrl_w, 34.0))
+                } else {
+                    Rect::from_min_size(pos2(r.right() - ctrl_w, r.top() + 18.0), vec2(ctrl_w, 34.0))
+                };
+                let label_w = if stacked { inner_w - 8.0 } else { (ctrl.left() - 18.0 - (r.left() + 4.0)).max(60.0) };
+                two_line_label(ui, r.left() + 4.0, r, i18n::tr("Language"), i18n::tr("The words in the interface."), pal, label_w);
+                let labels: Vec<&str> = Lang::ALL.iter().map(|l| l.label()).collect();
+                let sel = Lang::ALL.iter().position(|l| *l == app.prefs.language).unwrap_or(0);
+                if let Some(i) = segmented(ui, ctrl, "language_seg", &labels, sel, pal) {
+                    actions.push(SettingsAct::Language(Lang::ALL[i]));
                 }
                 hairline_row(ui, r, pal);
             }
@@ -1646,7 +1672,7 @@ fn draw_settings(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
                 } else {
                     (format!("Ad blocking on {site}"), "On here, following the setting above.".to_string())
                 };
-                two_line_label(ui, r.left() + 4.0, r, &title, &subtitle, pal, (sw.left() - 16.0 - (r.left() + 4.0)).max(60.0));
+                two_line_label_text(ui, r.left() + 4.0, r, &title, &subtitle, pal, (sw.left() - 16.0 - (r.left() + 4.0)).max(60.0));
                 if toggle_switch(ui, sw, "set_adblock_here", !paused, app.prefs.adblock, pal).clicked() {
                     actions.push(SettingsAct::AdblockHere(paused));
                 }
@@ -1684,7 +1710,7 @@ fn draw_settings(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
                 };
                 let label_w = if stacked_row { inner_w - 8.0 } else { (btn_rect.left() - 16.0 - (r.left() + 4.0)).max(60.0) };
                 two_line_label(ui, r.left() + 4.0, r, "Cookies and site data", "Clear cookies, site storage and cached files. Open tabs stay where they are.", pal, label_w);
-                let label = if app.confirm_clear_data { "Click again to clear" } else { "Clear cookies & data" };
+                let label = if app.confirm_clear_data { i18n::tr("Click again to clear") } else { i18n::tr("Clear cookies & data") };
                 let hit = widgets::quiet_button(ui, btn_rect, "clear_browsing_data", label, pal);
                 if app.confirm_clear_data {
                     ui.painter().rect_stroke(btn_rect, CornerRadius::same(8), Stroke::new(1.0, pal.danger), StrokeKind::Inside);
@@ -1711,7 +1737,7 @@ fn draw_settings(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
             {
                 let r = slot(ui, 62.0, inner_w, offset);
                 let sw = Rect::from_center_size(pos2(r.right() - 28.0, r.center().y), vec2(48.0, 36.0));
-                two_line_label(ui, r.left() + 4.0, r, "Keep the column open", "Ctrl+S folds it away. The menu and window buttons stay in a thin strip at the top.", pal, (sw.left() - 16.0 - (r.left() + 4.0)).max(60.0));
+                two_line_label(ui, r.left() + 4.0, r, "Keep the column open", "Tab or Ctrl+S folds it away.", pal, (sw.left() - 16.0 - (r.left() + 4.0)).max(60.0));
                 let on = app.prefs.sidebar_visible;
                 if toggle_switch(ui, sw, "set_sidebar_visible", on, true, pal).clicked() {
                     actions.push(SettingsAct::Sidebar(!on));
@@ -1780,7 +1806,7 @@ fn draw_settings(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
                 let r = slot(ui, 36.0, inner_w, offset);
                 let reset_rect =
                     Rect::from_min_size(pos2(r.left(), r.top() + 5.0), vec2(96.0, 26.0));
-                if widgets::quiet_button(ui, reset_rect, "reset_shortcuts", "Reset all", pal)
+                if widgets::quiet_button(ui, reset_rect, "reset_shortcuts", i18n::tr("Reset all"), pal)
                     .clicked()
                 {
                     app.prefs.shortcuts.clear();
@@ -1834,7 +1860,7 @@ fn draw_settings(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
             {
                 let r = slot(ui, 40.0, inner_w, offset);
                 let apply_rect = Rect::from_min_size(pos2(r.left(), r.top() + 6.0), vec2(96.0, 26.0));
-                if widgets::quiet_button(ui, apply_rect, "apply_network", "Apply", pal).clicked() {
+                if widgets::quiet_button(ui, apply_rect, "apply_network", i18n::tr("Apply"), pal).clicked() {
                     actions.push(SettingsAct::ApplyNetwork);
                 }
                 hairline_row(ui, r, pal);
@@ -1894,7 +1920,7 @@ fn draw_settings(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
                 let add_rect = Rect::from_min_size(pos2(r.left(), r.top() + 6.0), vec2(124.0, 26.0));
                 let folder_rect =
                     Rect::from_min_size(pos2(add_rect.right() + 8.0, r.top() + 6.0), vec2(110.0, 26.0));
-                if widgets::quiet_button(ui, add_rect, "ext_add", "Add extension…", pal).clicked() {
+                if widgets::quiet_button(ui, add_rect, "ext_add", i18n::tr("Add extension…"), pal).clicked() {
                     actions.push(SettingsAct::AddExtension);
                 }
                 if widgets::quiet_button(ui, folder_rect, "ext_folder", "Open folder", pal).clicked() {
@@ -1942,6 +1968,11 @@ fn draw_settings(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
     for act in actions {
         match act {
             SettingsAct::Theme(t) => app.set_theme_pref(t, &ctx),
+            SettingsAct::Language(l) => {
+                app.prefs.language = l;
+                i18n::set_language(l);
+                app.store.save_prefs(&app.prefs);
+            }
             SettingsAct::Engine(e) => app.set_engine(e, &ctx),
             SettingsAct::Suggestions(v) => app.set_suggestions(v, &ctx),
             SettingsAct::EngineSuggestions(v) => app.set_engine_suggestions(v, &ctx),

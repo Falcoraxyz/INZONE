@@ -62,6 +62,10 @@ page scripts.
   panels and page placement; a page is shown in one window at a time, and
   closing a window hands its pages back. The tabs come back after a restart;
   the extra windows do not.
+- **English or Indonesian**: the interface's language is chosen in
+  Settings › Appearance › Language. English is the source; Indonesian is
+  translated phrase by phrase, and anything not translated yet stays in
+  English.
 - **A prefix key**, like tmux: `Ctrl+B` then a key.
 - **A command palette**: type `>` in the field for every command, or `Ctrl+K`
   to switch tabs.
@@ -189,6 +193,7 @@ src/
   main.rs      window options, entry point
   app.rs       state: tabs, webviews, shortcuts, events, persistence
   logic.rs     address resolution, site keys, titles (pure, tested)
+  i18n.rs      interface words: English source, Indonesian translation
   scripts.rs   the JavaScript added to every page (hidden rules, ads,
                find, reading mode, hide picker, shortcut forwarding)
   store.rs     JSON files in the data folder (tested)

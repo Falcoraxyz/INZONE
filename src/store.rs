@@ -7,6 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use crate::i18n::Lang;
 use crate::logic::SearchEngine;
 
 pub fn now_unix() -> i64 {
@@ -63,6 +64,8 @@ impl Default for WindowPrefs {
 #[serde(default)]
 pub struct Prefs {
     pub theme: ThemePref,
+    /// The language of the interface; English when a file has none.
+    pub language: Lang,
     pub engine: SearchEngine,
     /// Suggestions from history and bookmarks in the field.
     pub suggestions: bool,
@@ -94,6 +97,7 @@ impl Default for Prefs {
     fn default() -> Self {
         Self {
             theme: ThemePref::System,
+            language: Lang::English,
             engine: SearchEngine::Google,
             suggestions: true,
             engine_suggestions: false,

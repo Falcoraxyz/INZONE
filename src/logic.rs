@@ -930,7 +930,15 @@ pub fn filter_commands(query: &str) -> Vec<&'static CommandDesc> {
     COMMANDS
         .iter()
         .filter(|c| {
-            let hay = format!("{} {} {}", c.label, c.hint, c.keys).to_lowercase();
+            let hay = format!(
+                "{} {} {} {} {}",
+                c.label,
+                c.hint,
+                c.keys,
+                crate::i18n::tr(c.label),
+                crate::i18n::tr(c.hint)
+            )
+            .to_lowercase();
             tokens.iter().all(|t| hay.contains(t))
         })
         .take(COMMAND_LIMIT)

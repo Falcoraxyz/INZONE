@@ -533,41 +533,45 @@ pub fn context_rows(
     match target {
         MenuTarget::Tab(_) => {
             let mut rows = vec![
-                (CtxAct::NewTab, "New tab", "ctrl+t"),
-                (CtxAct::DuplicateTab, "Duplicate tab", "ctrl+d"),
+                (CtxAct::NewTab, crate::i18n::tr("New tab"), "ctrl+t"),
+                (CtxAct::DuplicateTab, crate::i18n::tr("Duplicate tab"), "ctrl+d"),
                 (
                     CtxAct::TogglePin,
-                    if pinned { "Unpin tab" } else { "Pin tab" },
+                    if pinned {
+                        crate::i18n::tr("Unpin tab")
+                    } else {
+                        crate::i18n::tr("Pin tab")
+                    },
                     "",
                 ),
             ];
             if grouped {
-                rows.push((CtxAct::RemoveGroup, "Remove from group", ""));
+                rows.push((CtxAct::RemoveGroup, crate::i18n::tr("Remove from group"), ""));
             } else {
-                rows.push((CtxAct::NewGroup, "New tab group", ""));
+                rows.push((CtxAct::NewGroup, crate::i18n::tr("New tab group"), ""));
             }
             if space_count > 1 {
-                rows.push((CtxAct::MoveSpace, "Move to next workspace", ""));
+                rows.push((CtxAct::MoveSpace, crate::i18n::tr("Move to next workspace"), ""));
             }
-            rows.push((CtxAct::NewWindow, "Open in new window", ""));
-            rows.push((CtxAct::CloseTab, "Close tab", "ctrl+w"));
+            rows.push((CtxAct::NewWindow, crate::i18n::tr("Open in new window"), ""));
+            rows.push((CtxAct::CloseTab, crate::i18n::tr("Close tab"), "ctrl+w"));
             rows
         }
         MenuTarget::Space(_) => {
             let mut rows = vec![
-                (CtxAct::NewSpace, "New workspace", ""),
-                (CtxAct::RenameSpace, "Rename workspace", ""),
+                (CtxAct::NewSpace, crate::i18n::tr("New workspace"), ""),
+                (CtxAct::RenameSpace, crate::i18n::tr("Rename workspace"), ""),
             ];
             if space_count > 1 {
-                rows.push((CtxAct::CloseSpace, "Close workspace", ""));
+                rows.push((CtxAct::CloseSpace, crate::i18n::tr("Close workspace"), ""));
             }
             rows
         }
         MenuTarget::Group(_) => vec![
-            (CtxAct::ToggleGroup, "Collapse or expand", ""),
-            (CtxAct::RenameGroup, "Rename group", ""),
-            (CtxAct::GroupColor, "Change colour", ""),
-            (CtxAct::Ungroup, "Ungroup tabs", ""),
+            (CtxAct::ToggleGroup, crate::i18n::tr("Collapse or expand"), ""),
+            (CtxAct::RenameGroup, crate::i18n::tr("Rename group"), ""),
+            (CtxAct::GroupColor, crate::i18n::tr("Change colour"), ""),
+            (CtxAct::Ungroup, crate::i18n::tr("Ungroup tabs"), ""),
         ],
     }
 }
@@ -1437,12 +1441,11 @@ impl App {
         if self.drawing_window != 0 {
             return;
         }
-        let title = self
-            .tabs
-            .get(self.active)
-            .map(|t| t.title().trim())
-            .filter(|t| !t.is_empty())
-            .unwrap_or("New Tab");
+        let title = match self.tabs.get(self.active) {
+            Some(t) if t.is_blank() => crate::i18n::tr("New Tab"),
+            Some(t) if !t.title().trim().is_empty() => t.title().trim(),
+            _ => "New Tab",
+        };
         self.window.set_title(&format!("{title} — {APP_NAME}"));
     }
 
@@ -1451,6 +1454,7 @@ impl App {
     // ------------------------------------------------------------------
 
     pub fn on_new_frame(&mut self, ctx: &egui::Context) {
+        crate::i18n::set_language(self.prefs.language);
         self.maybe_apply_theme(ctx);
         if let Some(t) = &self.toast {
             if Instant::now() >= t.until {
@@ -2854,9 +2858,9 @@ impl App {
                 self.field.suggestions = logic::filter_commands(query)
                     .into_iter()
                     .map(|c| Suggestion {
-                        title: c.label.to_string(),
+                        title: crate::i18n::tr(c.label).to_string(),
                         detail: if c.keys.is_empty() {
-                            c.hint.to_string()
+                            crate::i18n::tr(c.hint).to_string()
                         } else {
                             c.keys.to_string()
                         },
