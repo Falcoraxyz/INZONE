@@ -1947,7 +1947,7 @@ fn draw_settings(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
                 ui.painter().text(
                     pos2(r.left() + 48.0, r.top() + 48.0),
                     Align2::LEFT_CENTER,
-                    format!("Version {VERSION} for Windows · Rust and WebView2"),
+                    format!("{} {VERSION} {} · Rust and WebView2", i18n::tr("Version"), i18n::tr("for Windows")),
                     FontId::new(12.5, FontFamily::Proportional),
                     pal.muted,
                 );
@@ -1955,7 +1955,7 @@ fn draw_settings(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
                 let mut y = r.top() + 76.0;
                 for line in widgets::wrap_text(
                     ui.painter(),
-                    "A quiet browser with one field, tabs that stay out of the way and nothing that wants your attention. Built in Rust on the WebView2 engine already on this PC, after Office Commun's Search for the Mac. MIT licensed.",
+                    i18n::tr("A quiet browser with one field, tabs that stay out of the way and nothing that wants your attention. Built in Rust on the WebView2 engine already on this PC, after Office Commun's Search for the Mac. MIT licensed."),
                     &about_font,
                     pal.muted,
                     inner_w - 16.0,

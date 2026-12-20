@@ -1499,7 +1499,7 @@ impl App {
                         self.refresh_extensions();
                         self.rebuild_webviews();
                         self.toast(
-                            format!("Added {} · pages reload with it", info.name),
+                            format!("{} {} · {}", crate::i18n::tr("Added"), info.name, crate::i18n::tr("pages reload with it")),
                             Icon::Check,
                         );
                     }
@@ -1780,7 +1780,7 @@ impl App {
                             != Some(info.version.clone())
                     {
                         self.toast(
-                            format!("INZONE {} is available · >install update", info.version),
+                            format!("INZONE {} {} · >install update", info.version, crate::i18n::tr("is available")),
                             Icon::Download,
                         );
                         self.update = Some(info);
@@ -1793,7 +1793,7 @@ impl App {
                 self.update_download_rx = None;
                 match result {
                     Ok(path) => {
-                        self.toast("Update ready, restarting into the installer…", Icon::Check);
+                        self.toast(crate::i18n::tr("Update ready, restarting into the installer…"), Icon::Check);
                         let _ = std::process::Command::new(path).spawn();
                     }
                     Err(err) => self.toast(err, Icon::Warning),
@@ -1826,7 +1826,7 @@ impl App {
     /// it to the installer (which closes this copy itself).
     pub fn install_update(&mut self) {
         let Some(info) = self.update.clone() else {
-            self.toast("No update to install", Icon::Check);
+            self.toast(crate::i18n::tr("No update to install"), Icon::Check);
             return;
         };
         if self.update_download_rx.is_some() {
@@ -1844,7 +1844,7 @@ impl App {
             let _ = tx.send(result);
         });
         self.update_download_rx = Some(rx);
-        self.toast("Downloading the update…", Icon::Download);
+        self.toast(crate::i18n::tr("Downloading the update…"), Icon::Download);
     }
 
     /// Ask the search engine for suggestions once the text has settled, and
@@ -1999,7 +1999,7 @@ impl App {
                     self.find.current = 0;
                     self.find.total = 0;
                     self.toast(
-                        "Reading mode · Ctrl+Shift+R returns to the page",
+                        crate::i18n::tr("Reading mode · Ctrl+Shift+R returns to the page"),
                         Icon::Reader,
                     );
                 } else {
@@ -2015,11 +2015,11 @@ impl App {
             }
             UiEvent::Pip { ok, off } => {
                 if !ok {
-                    self.toast("No video to float here", Icon::Warning);
+                    self.toast(crate::i18n::tr("No video to float here"), Icon::Warning);
                 } else if off {
-                    self.toast("Video back in the page", Icon::Check);
+                    self.toast(crate::i18n::tr("Video back in the page"), Icon::Check);
                 } else {
-                    self.toast("Video floated · Ctrl+Shift+P again to put it back", Icon::Check);
+                    self.toast(crate::i18n::tr("Video floated · Ctrl+Shift+P again to put it back"), Icon::Check);
                 }
             }
             UiEvent::DownloadStarted {
@@ -2444,7 +2444,7 @@ impl App {
             Err(err) => {
                 self.tabs[tab_idx].panes[pane_idx].loading = false;
                 self.toast(
-                    format!("Couldn't start the page engine: {err}"),
+                    format!("{}: {err}", crate::i18n::tr("Couldn't start the page engine")),
                     Icon::Warning,
                 );
             }
@@ -2637,7 +2637,7 @@ impl App {
                     if let Some(taken) = keys::conflict(&combo, action, &self.prefs.shortcuts) {
                         // Keep waiting: another key can be tried at once.
                         self.toast(
-                            format!("{combo} is already {taken}", taken = taken.label()),
+                            format!("{combo} {} {}", crate::i18n::tr("is already"), crate::i18n::tr_any(taken.label())),
                             Icon::Warning,
                         );
                     } else {
@@ -2647,7 +2647,7 @@ impl App {
                         self.store.save_prefs(&self.prefs);
                         self.capturing_shortcut = None;
                         self.push_combos_to_pages();
-                        self.toast(format!("{} is now {combo}", action.label()), Icon::Check);
+                        self.toast(format!("{} {} {combo}", crate::i18n::tr_any(action.label()), crate::i18n::tr("is now")), Icon::Check);
                     }
                 }
             }
@@ -3320,7 +3320,7 @@ impl App {
 
     pub fn reopen_closed_tab(&mut self, ctx: &egui::Context) {
         let Some(closed) = self.closed.pop() else {
-            self.toast("No closed tab to reopen", Icon::Tab);
+            self.toast(crate::i18n::tr("No closed tab to reopen"), Icon::Tab);
             return;
         };
         self.close_find_bar_silent();
@@ -3475,13 +3475,13 @@ impl App {
 
     pub fn copy_address(&mut self, ctx: &egui::Context) {
         if self.is_blank_active() {
-            self.toast("Nothing to copy on a new tab", Icon::Copy);
+            self.toast(crate::i18n::tr("Nothing to copy on a new tab"), Icon::Copy);
             return;
         }
         let url = self.current_url();
         if !url.is_empty() {
             ctx.copy_text(url);
-            self.toast("Address copied", Icon::Copy);
+            self.toast(crate::i18n::tr("Address copied"), Icon::Copy);
         }
     }
 
@@ -3490,7 +3490,7 @@ impl App {
             Ok(text) => {
                 let raw = text.trim().to_string();
                 if raw.is_empty() {
-                    self.toast("Clipboard is empty", Icon::Warning);
+                    self.toast(crate::i18n::tr("Clipboard is empty"), Icon::Warning);
                     return;
                 }
                 if let Some(resolved) = logic::resolve_input(&raw, self.prefs.engine) {
@@ -3501,7 +3501,7 @@ impl App {
                     self.navigate_active(&url, &raw, ctx);
                 }
             }
-            Err(_) => self.toast("Couldn't read the clipboard", Icon::Warning),
+            Err(_) => self.toast(crate::i18n::tr("Couldn't read the clipboard"), Icon::Warning),
         }
     }
 
@@ -3527,7 +3527,7 @@ impl App {
         if let Some(wv) = &self.tabs[self.active].focused().webview {
             let _ = wv.zoom(1.0);
         }
-        self.toast("Zoom 100%", Icon::Search);
+        self.toast(crate::i18n::tr("Zoom 100%"), Icon::Search);
         ctx.request_repaint();
     }
 }
@@ -3617,7 +3617,7 @@ impl App {
     /// download, check the signature, unpack - on a worker thread.
     pub fn install_extension_from_link(&mut self, ctx: &egui::Context) {
         if self.extension_install_rx.is_some() {
-            self.toast("An extension is already being installed", Icon::Warning);
+            self.toast(crate::i18n::tr("An extension is already being installed"), Icon::Warning);
             return;
         }
         let text = arboard::Clipboard::new()
@@ -3625,7 +3625,7 @@ impl App {
             .unwrap_or_default();
         let Some(id) = crate::webstore::extension_id_from_url(&text) else {
             self.toast(
-                "Copy a Chrome Web Store extension link first",
+                crate::i18n::tr("Copy a Chrome Web Store extension link first"),
                 Icon::Warning,
             );
             return;
@@ -3641,7 +3641,7 @@ impl App {
         });
         self.extension_install_rx = Some(rx);
         self.extension_install_store = Some(remembered_id);
-        self.toast("Downloading the extension from the Web Store…", Icon::Download);
+        self.toast(crate::i18n::tr("Downloading the extension from the Web Store…"), Icon::Download);
         ctx.request_repaint();
     }
 
@@ -3656,7 +3656,7 @@ impl App {
         self.prefs.user_agent = self.ua_text.trim().to_string();
         self.store.save_prefs(&self.prefs);
         self.rebuild_webviews();
-        self.toast("Network settings applied · pages reload", Icon::Globe);
+        self.toast(crate::i18n::tr("Network settings applied · pages reload"), Icon::Globe);
         ctx.request_repaint();
     }
 
@@ -3664,12 +3664,12 @@ impl App {
     /// older, on a worker thread. Each download is signature-checked first.
     pub fn update_extensions(&mut self, ctx: &egui::Context) {
         if self.extension_update_rx.is_some() {
-            self.toast("Extensions are already being updated", Icon::Warning);
+            self.toast(crate::i18n::tr("Extensions are already being updated"), Icon::Warning);
             return;
         }
         let plan = update_plan(&self.extension_meta, &self.extensions);
         if plan.is_empty() {
-            self.toast("No Store extensions to update", Icon::Check);
+            self.toast(crate::i18n::tr("No Store extensions to update"), Icon::Check);
             return;
         }
         let root = self.store.extensions_dir.clone();
@@ -3702,7 +3702,7 @@ impl App {
         });
         self.extension_update_rx = Some(rx);
         self.toast(
-            "Checking the Chrome Web Store for extension updates…",
+            crate::i18n::tr("Checking the Chrome Web Store for extension updates…"),
             Icon::Download,
         );
         ctx.request_repaint();
@@ -3735,7 +3735,7 @@ impl App {
         };
         let Some(info) = extensions::read_extension(&folder) else {
             self.toast(
-                "That folder isn't an unpacked extension (no usable manifest.json)",
+                crate::i18n::tr("That folder isn't an unpacked extension (no usable manifest.json)"),
                 Icon::Warning,
             );
             ctx.request_repaint();
@@ -3750,7 +3750,7 @@ impl App {
         }
         self.refresh_extensions();
         self.rebuild_webviews();
-        self.toast(format!("Added {} · pages reload with it", info.name), Icon::Check);
+        self.toast(format!("{} {} · {}", crate::i18n::tr("Added"), info.name, crate::i18n::tr("pages reload with it")), Icon::Check);
         ctx.request_repaint();
     }
 
@@ -3759,7 +3759,7 @@ impl App {
         if std::fs::remove_dir_all(&dir).is_ok() {
             self.refresh_extensions();
             self.rebuild_webviews();
-            self.toast("Extension removed", Icon::Check);
+            self.toast(crate::i18n::tr("Extension removed"), Icon::Check);
         }
         ctx.request_repaint();
     }
@@ -3832,7 +3832,7 @@ impl App {
 
     pub fn open_find(&mut self, ctx: &egui::Context) {
         if self.is_blank_active() {
-            self.toast("Find works on a page, not a new tab", Icon::Search);
+            self.toast(crate::i18n::tr("Find works on a page, not a new tab"), Icon::Search);
             return;
         }
         self.panel = Panel::None;
@@ -3899,7 +3899,7 @@ impl App {
 
     pub fn start_hide_mode(&mut self, ctx: &egui::Context) {
         if self.is_blank_active() || self.tabs[self.active].webview().is_none() {
-            self.toast("Open a page before hiding something", Icon::Hide);
+            self.toast(crate::i18n::tr("Open a page before hiding something"), Icon::Hide);
             return;
         }
         self.panel = Panel::None;
@@ -3977,10 +3977,10 @@ impl App {
         self.apply_page_scripts(self.active);
         self.pending_focus_webview = true;
         if private {
-            self.toast("Hidden in this private tab only", Icon::Hide);
+            self.toast(crate::i18n::tr("Hidden in this private tab only"), Icon::Hide);
         } else {
             self.toast(
-                format!("Hidden on {site} · Ctrl+Shift+U to review"),
+                format!("{} {site} · Ctrl+Shift+U {}", crate::i18n::tr("Hidden on"), crate::i18n::tr("to review")),
                 Icon::Hide,
             );
         }
@@ -4015,7 +4015,7 @@ impl App {
             .local_hidden
             .retain(|s| s != selector);
         self.apply_page_scripts(self.active);
-        self.toast("Shown again", Icon::Check);
+        self.toast(crate::i18n::tr("Shown again"), Icon::Check);
         ctx.request_repaint();
     }
 
@@ -4028,7 +4028,7 @@ impl App {
             return;
         };
         if tab.is_blank() || tab.webview().is_none() {
-            self.toast("Reading mode works on an open page", Icon::Reader);
+            self.toast(crate::i18n::tr("Reading mode works on an open page"), Icon::Reader);
             return;
         }
         let reading = tab.focused().reading;
@@ -4039,7 +4039,7 @@ impl App {
             return;
         }
         if !is_loadable(&url) {
-            self.toast("Reading mode works on web pages", Icon::Reader);
+            self.toast(crate::i18n::tr("Reading mode works on web pages"), Icon::Reader);
             return;
         }
         self.close_find_bar_silent();
@@ -4071,12 +4071,12 @@ impl App {
 
     pub fn toggle_bookmark_current(&mut self, ctx: &egui::Context) {
         if self.is_blank_active() {
-            self.toast("Nothing to bookmark on a new tab", Icon::Bookmark);
+            self.toast(crate::i18n::tr("Nothing to bookmark on a new tab"), Icon::Bookmark);
             return;
         }
         let url = self.current_url();
         if url.is_empty() || !is_loadable(&url) {
-            self.toast("Only web pages can be bookmarked", Icon::Bookmark);
+            self.toast(crate::i18n::tr("Only web pages can be bookmarked"), Icon::Bookmark);
             return;
         }
         if let Some(pos) = self.bookmarks.iter().position(|b| b.url == url) {
@@ -4296,7 +4296,7 @@ impl App {
         };
         let items = logic::parse_bookmarks_html(&html);
         if items.is_empty() {
-            self.toast("No bookmarks found in that file", Icon::Warning);
+            self.toast(crate::i18n::tr("No bookmarks found in that file"), Icon::Warning);
             return;
         }
         let mut added = 0;
@@ -4358,7 +4358,7 @@ impl App {
         };
         let html = logic::bookmarks_html_export(&self.export_items());
         match std::fs::write(&path, html) {
-            Ok(()) => self.toast("Bookmarks exported", Icon::Check),
+            Ok(()) => self.toast(crate::i18n::tr("Bookmarks exported"), Icon::Check),
             Err(e) => self.toast(format!("Couldn't write the file: {e}"), Icon::Warning),
         }
         ctx.request_repaint();
@@ -4386,9 +4386,9 @@ impl App {
         self.store.save_history(&self.history);
         self.confirm_clear_history = false;
         if removed == 0 {
-            self.toast("Nothing to clear", Icon::History);
+            self.toast(crate::i18n::tr("Nothing to clear"), Icon::History);
         } else if tokens.is_empty() {
-            self.toast("History cleared", Icon::History);
+            self.toast(crate::i18n::tr("History cleared"), Icon::History);
         } else {
             self.toast(format!("Cleared {removed} matching pages"), Icon::History);
         }
@@ -4416,7 +4416,7 @@ impl App {
             }
         }
         self.confirm_clear_data = false;
-        self.toast("Browsing data cleared", Icon::Check);
+        self.toast(crate::i18n::tr("Browsing data cleared"), Icon::Check);
         ctx.request_repaint();
     }
 
@@ -4598,10 +4598,10 @@ impl App {
                 self.filters = Arc::new(crate::filters::load_folder(&self.store.filters_dir));
                 self.rebuild_webviews();
                 if self.filters.is_empty() {
-                    self.toast("No filter lists in the Filters folder", Icon::Shield);
+                    self.toast(crate::i18n::tr("No filter lists in the Filters folder"), Icon::Shield);
                 } else {
                     self.toast(
-                        format!("Filters reloaded · {} rules", self.filters.rule_count()),
+                        format!("{} · {} {}", crate::i18n::tr("Filters reloaded"), self.filters.rule_count(), crate::i18n::tr("rules")),
                         Icon::Shield,
                     );
                 }
@@ -5448,7 +5448,7 @@ impl App {
         let split = self.tabs[self.active].split(dir, Pane::new(pane_id));
         if !split {
             self.toast(
-                format!("At most {MAX_PANES} panes in a tab"),
+                format!("{} {MAX_PANES} {}", crate::i18n::tr("At most"), crate::i18n::tr("panes in a tab")),
                 Icon::Warning,
             );
             return;
@@ -5478,7 +5478,7 @@ impl App {
     /// Print the page: WebView2's own print dialog.
     pub fn print_page(&mut self, ctx: &egui::Context) {
         if self.is_blank_active() {
-            self.toast("Nothing to print on a new tab", Icon::Warning);
+            self.toast(crate::i18n::tr("Nothing to print on a new tab"), Icon::Warning);
             return;
         }
         if let Some(wv) = self.tabs[self.active].webview() {
@@ -5497,7 +5497,7 @@ impl App {
     /// Float the focused pane's video, or put it back if it is floating.
     pub fn float_video(&mut self, ctx: &egui::Context) {
         if self.is_blank_active() {
-            self.toast("No video on a new tab", Icon::Warning);
+            self.toast(crate::i18n::tr("No video on a new tab"), Icon::Warning);
             return;
         }
         if let Some(wv) = self.tabs[self.active].webview() {
@@ -5906,11 +5906,11 @@ impl App {
             return;
         }
         if self.tabs.len() < 2 {
-            self.toast("Open another tab first", Icon::Tab);
+            self.toast(crate::i18n::tr("Open another tab first"), Icon::Tab);
             return;
         }
         if self.extra_windows.len() >= MAX_EXTRA_WINDOWS {
-            self.toast("No more windows", Icon::Warning);
+            self.toast(crate::i18n::tr("No more windows"), Icon::Warning);
             return;
         }
         let id = self.next_window_id;
