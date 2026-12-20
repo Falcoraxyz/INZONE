@@ -8,7 +8,11 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT,
-    ICoreWebView2Environment,
+    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT,
+    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA,
+    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT, COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET,
+    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET,
+    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST, ICoreWebView2Environment,
 };
 use webview2_com::WebResourceRequestedEventHandler;
 use windows_core::{HSTRING, PWSTR};
@@ -93,11 +97,29 @@ pub fn attach(
                     .lock()
                     .map(|h| h.clone())
                     .unwrap_or_default();
+                // The filter engine knows what kind of thing is asked for:
+                // $image and $script rules must not be confused.
+                let request_type = match context {
+                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE => "image",
+                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA => "media",
+                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT => "font",
+                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_SCRIPT => "script",
+                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET => "stylesheet",
+                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_XML_HTTP_REQUEST => "xhr",
+                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FETCH => "fetch",
+                    COREWEBVIEW2_WEB_RESOURCE_CONTEXT_WEBSOCKET => "websocket",
+                    _ => "other",
+                };
+                let source = if page.is_empty() {
+                    String::new()
+                } else {
+                    format!("https://{page}/")
+                };
                 let listed = host
                     .as_deref()
                     .map(logic::is_tracker_host)
                     .unwrap_or(false);
-                if listed || filters.blocks(&url, &page) {
+                if listed || filters.blocks(&url, &source, request_type) {
                     blocked.fetch_add(1, Ordering::Relaxed);
                     let response = environment.CreateWebResourceResponse(
                         None,

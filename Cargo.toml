@@ -27,6 +27,7 @@ ureq = { version = "3", default-features = false, features = ["native-tls"] }
 sha2 = "0.11"
 rsa = { version = "0.9", features = ["sha2"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
+adblock = "0.13"
 
 [build-dependencies]
 winresource = "0.1"

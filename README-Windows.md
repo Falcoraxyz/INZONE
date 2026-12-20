@@ -82,10 +82,12 @@ page scripts.
   slots are hidden before the page paints. The shield in the status line
   shows how many requests a page had blocked. The switch in Settings turns
   it off, and one site can be excused.
-- **Filter lists**: Adblock-style lists (EasyList format: `||host^`,
-  exceptions, `$domain=`, and `##` cosmetic rules) load from every `.txt` in
-  `%APPDATA%\INZONE\Filters\`. Drop a list there and run `>reload filter
-  lists`; pages reload with it.
+- **Filter lists, matched by Brave's engine** (`adblock-rust`, the engine
+  Brave uses): Adblock/EasyList syntax, including `$domain`, resource types
+  and `##` cosmetic rules, loaded from every `.txt` in
+  `%APPDATA%\INZONE\Filters\`. `>update filter lists` in the palette downloads
+  Brave's and uBlock Origin's lists from Brave's mirror into that folder;
+  `>reload filter lists` picks up lists you add yourself.
 - **Extensions**: unpacked Chrome-style extensions load from the data
   folder's `Extensions` directory. Settings › Extensions adds one from a
   folder, removes one, or opens the folder; pages reload with the change.

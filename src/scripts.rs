@@ -609,6 +609,43 @@ pub fn ads_script(on: bool) -> String {
     )
 }
 
+/// YouTube's player ads are not requests the filter engine can refuse: the
+/// player asks for them itself. This installs once per page and does what it
+/// can from outside - hides the ad shelves, clicks Skip, and runs the ad
+/// video to its end.
+pub fn youtube_script() -> String {
+    r##"(function(){
+  if (window.__searchYtOn) return;
+  window.__searchYtOn = true;
+  const css = 'ytd-display-ad-renderer,ytd-promoted-sparkles-web-renderer,ytd-ad-slot-renderer,ytd-in-feed-ad-layout-renderer,#masthead-ad,#player-ads,.ytp-ad-overlay-container,.ytp-ad-image-overlay,.ytd-action-companion-ad-renderer{display:none !important;}';
+  const add = () => {
+    if (!document.head || document.getElementById('__search_yt_style')) return;
+    const s = document.createElement('style');
+    s.id = '__search_yt_style';
+    s.textContent = css;
+    document.head.appendChild(s);
+  };
+  add();
+  setInterval(() => {
+    add();
+    const player = document.querySelector('#movie_player, .html5-video-player');
+    if (player && player.classList.contains('ad-showing')) {
+      const video = player.querySelector('video');
+      if (video) {
+        try {
+          video.muted = true;
+          const d = video.duration;
+          if (isFinite(d) && d > 0) video.currentTime = d; else video.currentTime += 10;
+        } catch (e) {}
+      }
+      for (const b of player.querySelectorAll('.ytp-ad-skip-button, .ytp-skip-ad-button, .ytp-ad-skip-button-modern')) b.click();
+    }
+    for (const b of document.querySelectorAll('.ytp-ad-overlay-close-button')) b.click();
+  }, 500);
+})();"##
+    .to_string()
+}
+
 pub fn find_run_script(query: &str) -> String {
     let json = json!(query);
     format!("window.__searchFindRun && window.__searchFindRun({json});")
@@ -702,6 +739,7 @@ mod tests {
             hide_cancel_script(),
             reader_script(),
             reader_tune_script(740, 20),
+            youtube_script(),
             float_video_script(),
 
             combos_script(&["ctrl+l".to_string()], "ctrl+shift+p"),

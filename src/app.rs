@@ -133,6 +133,7 @@ pub enum PaletteAct {
     ImportBookmarks,
     ExportBookmarks,
     ReloadFilters,
+    UpdateFilterLists,
     InstallExtension,
     UpdateExtensions,
     PrintPage,
@@ -176,6 +177,7 @@ pub fn palette_action(id: &str) -> Option<PaletteAct> {
         "import-bookmarks" => PaletteAct::ImportBookmarks,
         "export-bookmarks" => PaletteAct::ExportBookmarks,
         "reload-filters" => PaletteAct::ReloadFilters,
+        "update-filter-lists" => PaletteAct::UpdateFilterLists,
         "install-extension" => PaletteAct::InstallExtension,
         "update-extensions" => PaletteAct::UpdateExtensions,
         "print-page" => PaletteAct::PrintPage,
@@ -1017,6 +1019,8 @@ pub struct App {
     pub extension_meta: store::ExtensionMeta,
     /// A round of extension updates running on a worker thread.
     pub extension_update_rx: Option<std::sync::mpsc::Receiver<ExtensionUpdate>>,
+    /// A round of filter-list downloads running on a worker thread.
+    pub filter_update_rx: Option<std::sync::mpsc::Receiver<Result<usize, String>>>,
     /// The folder the bookmarks panel is showing; new bookmarks land in it.
     pub bookmark_folder: Option<u64>,
     /// A bookmark being edited in the panel.
@@ -1323,6 +1327,7 @@ impl App {
             extension_install_store: None,
             extension_meta,
             extension_update_rx: None,
+            filter_update_rx: None,
             bookmark_folder: None,
             editing_bookmark: None,
             renaming_folder: None,
@@ -1544,6 +1549,27 @@ impl App {
                         Icon::Check
                     },
                 );
+            }
+        }
+        // A round of filter-list downloads that finished.
+        if let Some(rx) = &self.filter_update_rx {
+            if let Ok(result) = rx.try_recv() {
+                self.filter_update_rx = None;
+                match result {
+                    Ok(n) => {
+                        self.filters = Arc::new(crate::filters::load_folder(&self.store.filters_dir));
+                        self.rebuild_webviews();
+                        self.toast(
+                            format!(
+                                "{} · {n} {}",
+                                crate::i18n::tr("Filter lists updated"),
+                                crate::i18n::tr("lists")
+                            ),
+                            Icon::Shield,
+                        );
+                    }
+                    Err(err) => self.toast(err, Icon::Warning),
+                }
             }
         }
     }
@@ -2488,7 +2514,7 @@ impl App {
             let site = logic::site_key(&host);
             let mut selectors = hidden_for_site(&self.hidden_rules, &pane.local_hidden, &host);
             // Filter lists hide their own clutter too (## selectors).
-            for selector in self.filters.cosmetic_for(&host) {
+            for selector in self.filters.cosmetic_for(&pane.url) {
                 if !selectors.contains(&selector) {
                     selectors.push(selector);
                 }
@@ -2496,6 +2522,10 @@ impl App {
             let _ = wv.evaluate_script(&scripts::hidden_sync_script(&selectors));
             let ads_on = self.prefs.adblock && !self.is_shield_paused(&site);
             let _ = wv.evaluate_script(&scripts::ads_script(ads_on));
+            // The player's own ads need more than a request refused.
+            if ads_on && (host == "youtube.com" || host.ends_with(".youtube.com")) {
+                let _ = wv.evaluate_script(&scripts::youtube_script());
+            }
         }
     }
 
@@ -3729,6 +3759,29 @@ impl App {
         ctx.request_repaint();
     }
 
+    /// Fetch Brave's filter lists into the Filters folder on a worker thread,
+    /// then load them.
+    pub fn update_filter_lists(&mut self, ctx: &egui::Context) {
+        if self.filter_update_rx.is_some() {
+            self.toast(
+                crate::i18n::tr("Filter lists are already being updated"),
+                Icon::Warning,
+            );
+            return;
+        }
+        let dir = self.store.filters_dir.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(crate::filters::download_brave_lists(&dir));
+        });
+        self.filter_update_rx = Some(rx);
+        self.toast(
+            crate::i18n::tr("Downloading filter lists…"),
+            Icon::Download,
+        );
+        ctx.request_repaint();
+    }
+
     pub fn set_agent_control(&mut self, on: bool, ctx: &egui::Context) {
         if self.prefs.agent_control == on {
             return;
@@ -4648,8 +4701,8 @@ impl App {
                     );
                 }
             }
-            PaletteAct::InstallExtension => self.install_extension_from_link(ctx),
-            PaletteAct::UpdateExtensions => self.update_extensions(ctx),
+            PaletteAct::UpdateFilterLists => self.update_filter_lists(ctx),
+            PaletteAct::InstallExtension => self.install_extension_from_link(ctx),            PaletteAct::UpdateExtensions => self.update_extensions(ctx),
             PaletteAct::PrintPage => self.print_page(ctx),
             PaletteAct::ToggleFullscreen => self.toggle_fullscreen(ctx),
         }
