@@ -300,6 +300,21 @@ pub struct SessionTab {
     /// The tab group it is in, if any: `0` is none, so older files restore
     /// ungrouped.
     pub group: u64,
+    /// The window it was shown in: `0` is the main one, so older files
+    /// restore everything there.
+    pub window: u64,
+}
+
+/// A window beside the main one, as it was: where it sat and what it showed.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+#[serde(default)]
+pub struct SessionWindow {
+    pub id: u64,
+    pub x: f32,
+    pub y: f32,
+    /// The tab in front, by id, and the workspace it was on.
+    pub active: u64,
+    pub active_space: u64,
 }
 
 /// A named, coloured group of tabs inside one workspace.
@@ -312,6 +327,8 @@ pub struct SessionGroup {
     /// Index into the palette's group colours.
     pub color: usize,
     pub collapsed: bool,
+    /// The group it sits inside: `0` is the top level.
+    pub parent: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -325,6 +342,8 @@ pub struct SessionData {
     pub active_space: u64,
     /// Tab groups, in creation order.
     pub groups: Vec<SessionGroup>,
+    /// Windows beside the main one.
+    pub windows: Vec<SessionWindow>,
 }
 
 /// Addresses that can take part in a session. Private tabs are never written,
@@ -695,6 +714,7 @@ mod tests {
                 }),
                 space: 1,
                 group: 4,
+                window: 2,
             }],
             active: 0,
             closed: vec![],
@@ -706,6 +726,13 @@ mod tests {
                 name: "docs".into(),
                 color: 2,
                 collapsed: true,
+            }],
+            windows: vec![SessionWindow {
+                id: 2,
+                x: 120.0,
+                y: 80.0,
+                active: 9,
+                active_space: 1,
             }],
         };
         store.save_session(&session);
@@ -723,9 +750,11 @@ mod tests {
         assert!(old.tabs[0].panes.is_empty());
         assert_eq!(old.tabs[0].focused, 0);
         assert_eq!(old.tabs[0].group, 0, "an old tab is in no group");
+        assert_eq!(old.tabs[0].window, 0, "an old tab is in the main window");
         assert!(old.spaces.is_empty());
         assert_eq!(old.active_space, 0);
         assert!(old.groups.is_empty());
+        assert!(old.windows.is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
 

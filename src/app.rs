@@ -1189,6 +1189,31 @@ impl App {
         groups.sort_by_key(|g| g.id);
         let next_group_id = groups.iter().map(|g| g.id).max().unwrap_or(0) + 1;
 
+        // Extra windows come back where they were, with the tab they showed.
+        let mut extra_windows: Vec<ExtraWindow> = Vec::new();
+        let mut window_states: HashMap<u64, WindowState> = HashMap::new();
+        if prefs.restore_session {
+            for w in &session.windows {
+                if w.id == 0 || extra_windows.iter().any(|e| e.id == w.id) {
+                    continue;
+                }
+                extra_windows.push(ExtraWindow {
+                    id: w.id,
+                    position: [w.x, w.y],
+                    hwnd: None,
+                });
+                window_states.insert(
+                    w.id,
+                    WindowState {
+                        active_id: w.active,
+                        active_space: w.active_space,
+                        ..WindowState::default()
+                    },
+                );
+            }
+        }
+        let next_window_id = extra_windows.iter().map(|w| w.id).max().unwrap_or(0) + 1;
+
         let mut tabs: Vec<Tab> = Vec::new();
         let mut next_id = 1u64;
         let mut next_pane_id = 1u64;
@@ -1233,7 +1258,11 @@ impl App {
                     } else {
                         None
                     },
-                    window: 0,
+                    window: if extra_windows.iter().any(|w| w.id == st.window) {
+                        st.window
+                    } else {
+                        0
+                    },
                 });
                 next_id += 1;
             }
@@ -1295,11 +1324,11 @@ impl App {
             spaces,
             active_space,
             next_space_id,
-            extra_windows: Vec::new(),
-            window_states: HashMap::new(),
+            extra_windows,
+            window_states,
             drawing_window: 0,
             window_hwnds,
-            next_window_id: 1,
+            next_window_id,
             renaming_space: None,
             space_row_rects: Vec::new(),
             groups,
@@ -1388,6 +1417,7 @@ impl App {
         } else {
             app.field.focus_pending = true;
         }
+        app.settle_windows();
         app.update_window_title();
         app
     }
@@ -3284,6 +3314,7 @@ impl App {
         if idx >= self.tabs.len() {
             return;
         }
+        self.session_dirty = true;
         // A tab summoned out of a collapsed group brings the group open.
         if let Some(gid) = self.tabs[idx].group {
             if let Some(g) = self.groups.iter_mut().find(|g| g.id == gid) {
@@ -4818,6 +4849,7 @@ impl App {
                     layout: Some(to_session_node(&tab.layout, &tab.panes)),
                     space: tab.space,
                     group: tab.group.unwrap_or(0),
+                    window: tab.window,
                 }
             })
             .collect();
@@ -4836,6 +4868,7 @@ impl App {
                 layout: None,
                 space: 0,
                 group: 0,
+                window: 0,
             })
             .collect();
         let spaces: Vec<store::SessionSpace> = self
@@ -4844,6 +4877,20 @@ impl App {
             .map(|s| store::SessionSpace {
                 id: s.id,
                 name: s.name.clone(),
+            })
+            .collect();
+        let windows: Vec<store::SessionWindow> = self
+            .extra_windows
+            .iter()
+            .filter_map(|w| {
+                let state = self.window_states.get(&w.id)?;
+                Some(store::SessionWindow {
+                    id: w.id,
+                    x: w.position[0],
+                    y: w.position[1],
+                    active: state.active_id,
+                    active_space: state.active_space,
+                })
             })
             .collect();
         let session = SessionData {
@@ -4863,6 +4910,7 @@ impl App {
                     collapsed: g.collapsed,
                 })
                 .collect(),
+            windows,
         };
         self.store.save_session(&session);
         self.session_dirty = false;
@@ -6137,6 +6185,7 @@ impl App {
             },
         );
         self.claim_tab(id, tab_idx);
+        self.session_dirty = true;
         self.repaint.request_repaint();
     }
 
@@ -6247,7 +6296,30 @@ impl App {
         self.extra_windows.retain(|w| w.id != id);
         self.window_hwnds.remove(&id);
         self.window_states.remove(&id);
+        self.session_dirty = true;
         self.repaint.request_repaint();
+    }
+
+    /// Make every restored window's tab unique and real: one tab is shown by
+    /// one window, and a window whose tab is gone takes another.
+    fn settle_windows(&mut self) {
+        let tab_ids: Vec<u64> = self.tabs.iter().map(|t| t.id).collect();
+        let tab_spaces: Vec<u64> = self.tabs.iter().map(|t| t.space).collect();
+        let mut used: Vec<u64> = self.tabs.get(self.active).map(|t| t.id).into_iter().collect();
+        let mut ids: Vec<u64> = self.window_states.keys().copied().collect();
+        ids.sort();
+        for id in ids {
+            let Some(state) = self.window_states.get_mut(&id) else {
+                continue;
+            };
+            if !tab_ids.contains(&state.active_id) || used.contains(&state.active_id) {
+                if let Some(next) = (0..tab_ids.len()).find(|i| !used.contains(&tab_ids[*i])) {
+                    state.active_id = tab_ids[next];
+                    state.active_space = tab_spaces[next];
+                }
+            }
+            used.push(state.active_id);
+        }
     }
 
     /// Keep the other windows off a tab that just closed, and off workspaces
