@@ -22,6 +22,7 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 rfd = "0.15"
 webview2-com = "0.39"
 windows-core = "0.62"
+raw-window-handle = "0.6"
 ureq = { version = "3", default-features = false, features = ["native-tls"] }
 sha2 = "0.11"
 rsa = { version = "0.9", features = ["sha2"] }

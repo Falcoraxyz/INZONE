@@ -57,6 +57,11 @@ page scripts.
   tabs onto its header to add them, click the header to fold it. A group has
   a name (double-click to rename), a colour and its own menu, and it comes
   back with the session.
+- **More than one window**: "Open in new window" in a tab's menu shows that
+  tab in a second window. Each window has its own tab in front, field,
+  panels and page placement; a page is shown in one window at a time, and
+  closing a window hands its pages back. The tabs come back after a restart;
+  the extra windows do not.
 - **A prefix key**, like tmux: `Ctrl+B` then a key.
 - **A command palette**: type `>` in the field for every command, or `Ctrl+K`
   to switch tabs.

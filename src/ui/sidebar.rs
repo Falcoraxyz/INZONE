@@ -107,7 +107,14 @@ fn draw_captions(app: &mut App, ui: &mut Ui, right: f32, top: f32, height: f32, 
                     .ctx()
                     .send_viewport_cmd(egui::ViewportCommand::Minimized(true)),
                 1 => ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!maxed)),
-                _ => app.save_and_close(ui.ctx()),
+                _ => {
+                    if app.drawing_window == 0 {
+                        app.save_and_close(ui.ctx());
+                    } else {
+                        // An extra window closes alone, without ending the app.
+                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                }
             }
         }
     }
@@ -120,7 +127,13 @@ fn drag_title_area(app: &App, ui: &mut Ui, rect: Rect, salt: &'static str) {
         ui.ctx()
             .send_viewport_cmd(egui::ViewportCommand::Maximized(!maxed));
     } else if resp.dragged() || resp.drag_started() {
-        let _ = app.window.drag_window();
+        if app.drawing_window == 0 {
+            let _ = app.window.drag_window();
+        } else if resp.drag_started() {
+            // Move the window that is actually being dragged.
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        }
     }
 }
 
@@ -777,6 +790,11 @@ fn run_ctx_action(app: &mut App, act: CtxAct, target: MenuTarget, ctx: &egui::Co
         CtxAct::Ungroup => {
             if let Some(id) = group_id {
                 app.ungroup(id);
+            }
+        }
+        CtxAct::NewWindow => {
+            if let Some(i) = tab_idx {
+                app.open_window_for_tab(i);
             }
         }
     }

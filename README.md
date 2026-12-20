@@ -33,7 +33,8 @@ it for the current user, with Start menu and Settings › Apps entries.
 - **Tabs, workspaces and panes.** Tabs down the left, grouped into named
   workspaces and, inside them, tab groups that fold away; a tab can split into
   up to four panes in any nesting, each with its own page. `Ctrl+B` is a
-  tmux-style prefix key. Sessions come back after a restart.
+  tmux-style prefix key. Sessions come back after a restart, and a tab can
+  open in a second window, each window with its own tab in front.
 - **Quiet privacy.** Ad and tracker requests are refused at the network level
   before they leave the PC; Adblock-style filter lists load from a folder;
   tracking parameters are stripped from addresses; hiding an element on a site

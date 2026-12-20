@@ -2,18 +2,19 @@
 //! persistence. Drawing lives in the sibling `ui` modules.
 
 use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Key, Modifiers, Pos2, Rect, ViewportCommand, pos2};
+use raw_window_handle::{HandleError, HasWindowHandle, RawWindowHandle, Win32WindowHandle};
 use serde_json::Value;
 use wry::dpi::{LogicalPosition, LogicalSize};
 use wry::{
     NewWindowResponse, PageLoadEvent, Rect as WvRect, Theme as WvTheme, WebContext, WebView,
-    WebViewBuilder, WebViewBuilderExtWindows,
+    WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows,
 };
 
 use crate::control;
@@ -34,6 +35,37 @@ pub const APP_NAME: &str = "INZONE";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const MAX_SUGGESTIONS: usize = 8;
 pub const HISTORY_LIMIT: usize = 5000;
+/// Windows beside the main one, at most.
+pub const MAX_EXTRA_WINDOWS: usize = 4;
+
+/// A bare native window handle, which wry accepts as a webview's parent. It
+/// lets a page live in any window of this process, not just the main one.
+#[derive(Clone, Copy)]
+pub struct RawHwnd(pub isize);
+
+impl HasWindowHandle for RawHwnd {
+    fn window_handle(&self) -> Result<raw_window_handle::WindowHandle<'_>, HandleError> {
+        let hwnd = std::num::NonZeroIsize::new(self.0).ok_or(HandleError::NotSupported)?;
+        let raw = RawWindowHandle::Win32(Win32WindowHandle::new(hwnd));
+        // Safety: the handle belongs to a live window of this process, and is
+        // only used for the length of the borrow.
+        unsafe { Ok(raw_window_handle::WindowHandle::borrow_raw(raw)) }
+    }
+}
+
+/// The native window carrying this title, if Windows has made it yet. Extra
+/// windows are given a title of their own so they can be found again.
+fn find_window(title: &str) -> Option<isize> {
+    let wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+    // Safety: a NUL-terminated wide string, read only.
+    let hwnd = unsafe { FindWindowW(std::ptr::null(), wide.as_ptr()) };
+    (hwnd != 0).then_some(hwnd)
+}
+
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn FindWindowW(class: *const u16, title: *const u16) -> isize;
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Panel {
@@ -300,6 +332,8 @@ pub struct Tab {
     pub space: u64,
     /// The tab group it is in, if any.
     pub group: Option<u64>,
+    /// The window whose native surface shows its pages (0 is the main one).
+    pub window: u64,
 }
 
 impl Tab {
@@ -485,6 +519,7 @@ pub enum CtxAct {
     RenameGroup,
     GroupColor,
     Ungroup,
+    NewWindow,
 }
 
 /// The rows of the menu for a target, as (action, label, key hint). Pure, so
@@ -514,6 +549,7 @@ pub fn context_rows(
             if space_count > 1 {
                 rows.push((CtxAct::MoveSpace, "Move to next workspace", ""));
             }
+            rows.push((CtxAct::NewWindow, "Open in new window", ""));
             rows.push((CtxAct::CloseTab, "Close tab", "ctrl+w"));
             rows
         }
@@ -733,6 +769,177 @@ pub struct HideState {
     pub active: bool,
 }
 
+/// What one window is showing and how. These are the App fields that differ
+/// between windows; they are swapped in while a window draws and out after.
+pub struct WindowState {
+    /// The tab in front, by id (indices move as tabs are added and closed).
+    pub active_id: u64,
+    pub active_space: u64,
+    pub renaming_space: Option<(u64, String)>,
+    pub renaming_group: Option<(u64, String)>,
+    pub group_rename_focus: bool,
+    pub space_row_rects: Vec<(u64, Rect)>,
+    pub group_row_rects: Vec<(u64, Rect)>,
+    pub tab_row_centers: Vec<(u64, f32)>,
+    pub context_menu: Option<ContextMenu>,
+    pub drag_space: Option<u64>,
+    pub drag_tab: Option<u64>,
+    pub bookmark_folder: Option<u64>,
+    pub editing_bookmark: Option<BookmarkEdit>,
+    pub renaming_folder: Option<(u64, String)>,
+    pub rename_focus: bool,
+    pub panel: Panel,
+    pub panel_query: String,
+    pub panel_query_focus_pending: bool,
+    pub confirm_clear_history: bool,
+    pub confirm_clear_data: bool,
+    pub field: FieldState,
+    pub find: FindState,
+    pub hide: HideState,
+    pub toast: Option<Toast>,
+    pub last_web_area: Option<Rect>,
+    pub web_shown: Vec<(u64, Rect)>,
+    pub pending_focus_webview: bool,
+    pub scroll_active_into_view: bool,
+    pub engine_query: String,
+    pub engine_suggestions: Vec<String>,
+    pub suggest_requested: Option<String>,
+    pub suggest_rx: Option<std::sync::mpsc::Receiver<(String, Vec<String>)>>,
+    pub suggest_changed_at: Instant,
+    pub suggest_cache: logic::SuggestCache,
+}
+
+impl Default for WindowState {
+    fn default() -> Self {
+        Self {
+            active_id: 0,
+            active_space: 0,
+            renaming_space: None,
+            renaming_group: None,
+            group_rename_focus: false,
+            space_row_rects: Vec::new(),
+            group_row_rects: Vec::new(),
+            tab_row_centers: Vec::new(),
+            context_menu: None,
+            drag_space: None,
+            drag_tab: None,
+            bookmark_folder: None,
+            editing_bookmark: None,
+            renaming_folder: None,
+            rename_focus: false,
+            panel: Panel::None,
+            panel_query: String::new(),
+            panel_query_focus_pending: false,
+            confirm_clear_history: false,
+            confirm_clear_data: false,
+            field: FieldState::default(),
+            find: FindState::default(),
+            hide: HideState::default(),
+            toast: None,
+            last_web_area: None,
+            web_shown: Vec::new(),
+            pending_focus_webview: false,
+            scroll_active_into_view: false,
+            engine_query: String::new(),
+            engine_suggestions: Vec::new(),
+            suggest_requested: None,
+            suggest_rx: None,
+            suggest_changed_at: Instant::now(),
+            suggest_cache: logic::SuggestCache::default(),
+        }
+    }
+}
+
+impl WindowState {
+    /// Move the live per-window fields into a state (the live fields are left
+    /// at their defaults; `put_into` always follows).
+    fn take_from(app: &mut App) -> Self {
+        Self {
+            active_id: app.tabs.get(app.active).map(|t| t.id).unwrap_or(0),
+            active_space: app.active_space,
+            renaming_space: app.renaming_space.take(),
+            renaming_group: app.renaming_group.take(),
+            group_rename_focus: app.group_rename_focus,
+            space_row_rects: std::mem::take(&mut app.space_row_rects),
+            group_row_rects: std::mem::take(&mut app.group_row_rects),
+            tab_row_centers: std::mem::take(&mut app.tab_row_centers),
+            context_menu: app.context_menu.take(),
+            drag_space: app.drag_space.take(),
+            drag_tab: app.drag_tab.take(),
+            bookmark_folder: app.bookmark_folder.take(),
+            editing_bookmark: app.editing_bookmark.take(),
+            renaming_folder: app.renaming_folder.take(),
+            rename_focus: app.rename_focus,
+            panel: app.panel,
+            panel_query: std::mem::take(&mut app.panel_query),
+            panel_query_focus_pending: app.panel_query_focus_pending,
+            confirm_clear_history: app.confirm_clear_history,
+            confirm_clear_data: app.confirm_clear_data,
+            field: std::mem::take(&mut app.field),
+            find: std::mem::take(&mut app.find),
+            hide: std::mem::take(&mut app.hide),
+            toast: app.toast.take(),
+            last_web_area: app.last_web_area.take(),
+            web_shown: std::mem::take(&mut app.web_shown),
+            pending_focus_webview: app.pending_focus_webview,
+            scroll_active_into_view: app.scroll_active_into_view,
+            engine_query: std::mem::take(&mut app.engine_query),
+            engine_suggestions: std::mem::take(&mut app.engine_suggestions),
+            suggest_requested: app.suggest_requested.take(),
+            suggest_rx: app.suggest_rx.take(),
+            suggest_changed_at: app.suggest_changed_at,
+            suggest_cache: std::mem::take(&mut app.suggest_cache),
+        }
+    }
+
+    /// Put a state back into the live fields.
+    fn put_into(self, app: &mut App) {
+        app.active = app.tab_index_by_id(self.active_id).unwrap_or(0);
+        app.active_space = self.active_space;
+        app.renaming_space = self.renaming_space;
+        app.renaming_group = self.renaming_group;
+        app.group_rename_focus = self.group_rename_focus;
+        app.space_row_rects = self.space_row_rects;
+        app.group_row_rects = self.group_row_rects;
+        app.tab_row_centers = self.tab_row_centers;
+        app.context_menu = self.context_menu;
+        app.drag_space = self.drag_space;
+        app.drag_tab = self.drag_tab;
+        app.bookmark_folder = self.bookmark_folder;
+        app.editing_bookmark = self.editing_bookmark;
+        app.renaming_folder = self.renaming_folder;
+        app.rename_focus = self.rename_focus;
+        app.panel = self.panel;
+        app.panel_query = self.panel_query;
+        app.panel_query_focus_pending = self.panel_query_focus_pending;
+        app.confirm_clear_history = self.confirm_clear_history;
+        app.confirm_clear_data = self.confirm_clear_data;
+        app.field = self.field;
+        app.find = self.find;
+        app.hide = self.hide;
+        app.toast = self.toast;
+        app.last_web_area = self.last_web_area;
+        app.web_shown = self.web_shown;
+        app.pending_focus_webview = self.pending_focus_webview;
+        app.scroll_active_into_view = self.scroll_active_into_view;
+        app.engine_query = self.engine_query;
+        app.engine_suggestions = self.engine_suggestions;
+        app.suggest_requested = self.suggest_requested;
+        app.suggest_rx = self.suggest_rx;
+        app.suggest_changed_at = self.suggest_changed_at;
+        app.suggest_cache = self.suggest_cache;
+    }
+}
+
+/// A native window beside the main one.
+pub struct ExtraWindow {
+    pub id: u64,
+    /// Where the window is on screen, in points, fixed at creation.
+    pub position: [f32; 2],
+    /// The native handle, once Windows has made the window.
+    pub hwnd: Option<isize>,
+}
+
 pub struct App {
     pub window: Arc<winit::window::Window>,
     pub repaint: egui::Context,
@@ -747,6 +954,14 @@ pub struct App {
     pub spaces: Vec<Space>,
     pub active_space: u64,
     pub next_space_id: u64,
+    /// Windows beside the main one, and their UI state by id while not drawn.
+    pub extra_windows: Vec<ExtraWindow>,
+    pub window_states: HashMap<u64, WindowState>,
+    /// The window being drawn; 0 is the main one.
+    pub drawing_window: u64,
+    /// Native handle of each window, by id.
+    pub window_hwnds: HashMap<u64, isize>,
+    pub next_window_id: u64,
     /// The workspace being renamed in the column, with the text so far.
     pub renaming_space: Option<(u64, String)>,
     /// Where each workspace row was drawn, for dropping a dragged tab on one.
@@ -914,6 +1129,12 @@ impl App {
             spaces.push(Space { id: 1, name: "main".into() });
         }
         let next_space_id = spaces.iter().map(|s| s.id).max().unwrap_or(0) + 1;
+        let mut window_hwnds: HashMap<u64, isize> = HashMap::new();
+        if let Ok(handle) = window.window_handle() {
+            if let RawWindowHandle::Win32(w) = handle.as_raw() {
+                window_hwnds.insert(0, w.hwnd.get());
+            }
+        }
         let active_space = if spaces.iter().any(|s| s.id == session.active_space) {
             session.active_space
         } else {
@@ -985,6 +1206,7 @@ impl App {
                     } else {
                         None
                     },
+                    window: 0,
                 });
                 next_id += 1;
             }
@@ -1019,6 +1241,7 @@ impl App {
                 layout: PaneNode::Leaf(focused),
                 space: active_space,
                 group: None,
+                window: 0,
             });
             next_id += 1;
             0
@@ -1044,6 +1267,11 @@ impl App {
             spaces,
             active_space,
             next_space_id,
+            extra_windows: Vec::new(),
+            window_states: HashMap::new(),
+            drawing_window: 0,
+            window_hwnds,
+            next_window_id: 1,
             renaming_space: None,
             space_row_rects: Vec::new(),
             groups,
@@ -1187,6 +1415,10 @@ impl App {
     }
 
     pub fn update_window_title(&self) {
+        // Extra windows carry a fixed title of their own.
+        if self.drawing_window != 0 {
+            return;
+        }
         let title = self
             .tabs
             .get(self.active)
@@ -2032,7 +2264,9 @@ impl App {
 
         let bus = self.bus.clone();
         let ctx = self.repaint.clone();
-        let window = self.window.clone();
+        let Some(parent) = self.current_hwnd().map(RawHwnd) else {
+            return;
+        };
         let downloads_dir = self.store.downloads_dir.clone();
 
         // Handlers only ever enqueue what happened; the app applies it on the
@@ -2151,7 +2385,7 @@ impl App {
             builder = builder.with_user_agent(self.prefs.user_agent.trim().to_string());
         }
 
-        match builder.build_as_child(&*window) {
+        match builder.build_as_child(&parent) {
             Ok(wv) => {
                 let pane = &self.tabs[tab_idx].panes[pane_idx];
                 if !pane.url.is_empty() {
@@ -2258,8 +2492,24 @@ impl App {
     /// front. Native views always float above egui's surface, so a panel or
     /// the field drawer over the page means every webview is hidden for that
     /// frame.
-    pub fn sync_webview(&mut self, web_area: Option<Rect>) {
+    pub fn sync_webview(&mut self, web_area: Option<Rect>, ctx: &egui::Context) {
         self.last_web_area = web_area;
+        // A tab being shown in another window moves its pages there first.
+        if self.tabs.get(self.active).map(|t| t.window) != Some(self.drawing_window) {
+            if let Some(hwnd) = self.window_hwnds.get(&self.drawing_window).copied() {
+                let active = self.active;
+                let ids: Vec<u64> = self.tabs[active].panes.iter().map(|p| p.id).collect();
+                for pane in &self.tabs[active].panes {
+                    if let Some(wv) = &pane.webview {
+                        let _ = wv.reparent(hwnd);
+                    }
+                }
+                self.tabs[active].window = self.drawing_window;
+                // They were placed in the old window: every window forgets
+                // them, so the old one will not hide what this one shows.
+                self.forget_shown(&ids);
+            }
+        }
         // The request handler reads each pane's site from here for $domain
         // rules; keep it current in one place.
         for tab in &self.tabs {
@@ -2324,7 +2574,7 @@ impl App {
         if self.pending_focus_webview {
             self.pending_focus_webview = false;
             if !self.is_blank_active() && self.panel == Panel::None {
-                self.repaint.send_viewport_cmd(ViewportCommand::Focus);
+                ctx.send_viewport_cmd(ViewportCommand::Focus);
                 if let Some(wv) = self.tabs[self.active].webview() {
                     let _ = wv.focus();
                 }
@@ -2845,6 +3095,7 @@ impl App {
             layout: PaneNode::Leaf(pane_id),
             space: self.active_space,
             group: None,
+            window: self.drawing_window,
         };
         let at = index.unwrap_or(self.tabs.len()).min(self.tabs.len());
         self.tabs.insert(at, tab);
@@ -2917,6 +3168,9 @@ impl App {
             }
         }
         self.active = idx;
+        // A tab can only be on screen in one window: take it from the others.
+        let window = self.drawing_window;
+        self.claim_tab(window, idx);
         self.active_space = self.tabs[idx].space;
         self.panel = Panel::None;
         self.close_find_bar_silent();
@@ -3020,6 +3274,7 @@ impl App {
             self.ensure_tab_panes(self.active);
             self.pending_focus_webview = self.panel == Panel::None;
         }
+        self.fix_other_windows();
         self.update_window_title();
         ctx.request_repaint();
     }
@@ -4490,17 +4745,9 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.on_new_frame(&ctx);
-        let web_area = crate::ui::render(self, ui);
-        self.sync_webview(web_area);
+        self.draw_window(ui);
+        self.draw_extra_windows(&ctx);
         self.tick_persistence(&ctx);
-        // Repaint often while something is moving, slowly when idle. This
-        // also lets WebView2 callbacks, which only wake egui through
-        // request_repaint, settle within a frame or two.
-        let mut delay = Duration::from_millis(250);
-        if self.tabs.iter().any(|t| t.panes.iter().any(|p| p.loading)) || self.hide.active {
-            delay = Duration::from_millis(80);
-        }
-        ctx.request_repaint_after(delay);
     }
 }
 
@@ -5342,6 +5589,7 @@ impl App {
                 None => self.new_blank_tab(false, ctx),
             }
         }
+        self.fix_other_windows();
         self.session_dirty = true;
         ctx.request_repaint();
     }
@@ -5497,6 +5745,283 @@ impl App {
             if let Some(gid) = t.group {
                 if !valid.contains(&gid) {
                     t.group = None;
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Windows
+    // ------------------------------------------------------------------
+
+    /// The native handle of the window being drawn, if Windows has made it.
+    pub fn current_hwnd(&self) -> Option<isize> {
+        self.window_hwnds.get(&self.drawing_window).copied()
+    }
+
+    /// Swap one window's UI state in for drawing. The state of whichever
+    /// window was live before is kept in `window_states`.
+    fn enter_window(&mut self, id: u64) {
+        if id == 0 || self.drawing_window == id {
+            return;
+        }
+        let live = WindowState::take_from(self);
+        let target = self.window_states.remove(&id).unwrap_or_default();
+        self.window_states.insert(self.drawing_window, live);
+        target.put_into(self);
+        self.drawing_window = id;
+    }
+
+    /// Swap the drawn window's state back out and the main window's in.
+    fn leave_window(&mut self) {
+        let id = self.drawing_window;
+        if id == 0 {
+            return;
+        }
+        let live = WindowState::take_from(self);
+        self.window_states.insert(id, live);
+        let root = self.window_states.remove(&0).unwrap_or_default();
+        root.put_into(self);
+        self.drawing_window = 0;
+    }
+
+    /// Give a tab to one window and move every other window off it: a page
+    /// can only be shown in one window at a time.
+    fn claim_tab(&mut self, claimer: u64, tab_idx: usize) {
+        let Some(tab_id) = self.tabs.get(tab_idx).map(|t| t.id) else {
+            return;
+        };
+        let tab_ids: Vec<u64> = self.tabs.iter().map(|t| t.id).collect();
+        let tab_spaces: Vec<u64> = self.tabs.iter().map(|t| t.space).collect();
+        // What every other window is showing, so a replacement is not a tab
+        // one of them already has.
+        let mut busy: Vec<u64> = self
+            .window_states
+            .iter()
+            .filter(|(wid, _)| **wid != claimer)
+            .map(|(_, s)| s.active_id)
+            .collect();
+        if self.drawing_window != claimer {
+            if let Some(t) = self.tabs.get(self.active) {
+                busy.push(t.id);
+            }
+        }
+        busy.retain(|id| *id != tab_id);
+
+        let mut by_space: HashMap<u64, Vec<usize>> = HashMap::new();
+        for space in self.spaces.iter().map(|s| s.id) {
+            let in_space: Vec<usize> = self
+                .tabs
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| t.space == space && t.id != tab_id)
+                .map(|(i, _)| i)
+                .collect();
+            by_space.insert(space, in_space);
+        }
+        let all: Vec<usize> = self
+            .tabs
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.id != tab_id)
+            .map(|(i, _)| i)
+            .collect();
+        let free = |candidates: &[usize], busy: &[u64]| -> Option<usize> {
+            candidates
+                .iter()
+                .copied()
+                .find(|i| !busy.contains(&tab_ids[*i]))
+        };
+
+        for (wid, state) in self.window_states.iter_mut() {
+            if *wid == claimer {
+                continue;
+            }
+            if state.active_id == tab_id {
+                let candidates = by_space
+                    .get(&state.active_space)
+                    .map(|v| v.as_slice())
+                    .unwrap_or(&[]);
+                if let Some(next) = free(candidates, &busy).or_else(|| free(&all, &busy)) {
+                    state.active_id = tab_ids[next];
+                    state.active_space = tab_spaces[next];
+                    busy.push(tab_ids[next]);
+                }
+            }
+        }
+        if self.drawing_window != claimer
+            && self.tabs.get(self.active).map(|t| t.id) == Some(tab_id)
+        {
+            let space = self.active_space;
+            let candidates = by_space.get(&space).map(|v| v.as_slice()).unwrap_or(&[]);
+            if let Some(next) = free(candidates, &busy).or_else(|| free(&all, &busy)) {
+                self.active = next;
+                self.active_space = tab_spaces[next];
+            }
+        }
+    }
+
+    /// Open a second (or third...) window showing this tab.
+    pub fn open_window_for_tab(&mut self, tab_idx: usize) {
+        if tab_idx >= self.tabs.len() {
+            return;
+        }
+        if self.tabs.len() < 2 {
+            self.toast("Open another tab first", Icon::Tab);
+            return;
+        }
+        if self.extra_windows.len() >= MAX_EXTRA_WINDOWS {
+            self.toast("No more windows", Icon::Warning);
+            return;
+        }
+        let id = self.next_window_id;
+        self.next_window_id += 1;
+        let ppp = self.repaint.pixels_per_point();
+        let (x, y) = self
+            .window
+            .outer_position()
+            .map(|p| (p.x as f32 / ppp, p.y as f32 / ppp))
+            .unwrap_or((80.0, 80.0));
+        let space = self.tabs[tab_idx].space;
+        let active_id = self.tabs[tab_idx].id;
+        self.extra_windows.push(ExtraWindow {
+            id,
+            position: [x + 40.0 * id as f32, y + 40.0 * id as f32],
+            hwnd: None,
+        });
+        self.window_states.insert(
+            id,
+            WindowState {
+                active_id,
+                active_space: space,
+                ..WindowState::default()
+            },
+        );
+        self.claim_tab(id, tab_idx);
+        self.repaint.request_repaint();
+    }
+
+    /// Draw every extra window. Called from the main window's pass; each one
+    /// runs its own egui pass and native window.
+    pub fn draw_extra_windows(&mut self, ctx: &egui::Context) {
+        let ids: Vec<u64> = self.extra_windows.iter().map(|w| w.id).collect();
+        for id in ids {
+            self.draw_extra_window(ctx, id);
+        }
+    }
+
+    fn draw_extra_window(&mut self, ctx: &egui::Context, id: u64) {
+        let Some(win) = self.extra_windows.iter().find(|w| w.id == id) else {
+            return;
+        };
+        let position = win.position;
+        let title = format!("{APP_NAME} · window {id}");
+        let viewport_id = egui::ViewportId::from_hash_of(("inzone-window", id));
+        let builder = egui::ViewportBuilder::default()
+            .with_title(title.clone())
+            .with_inner_size([1000.0, 760.0])
+            .with_min_inner_size([520.0, 380.0])
+            .with_position(position);
+        let mut close = false;
+        ctx.show_viewport_immediate(viewport_id, builder, |ui, class| {
+            if class == egui::ViewportClass::EmbeddedWindow {
+                return;
+            }
+            let vctx = ui.ctx().clone();
+            // The native window exists now; note its handle once.
+            if self
+                .extra_windows
+                .iter()
+                .find(|w| w.id == id)
+                .map(|w| w.hwnd.is_none())
+                .unwrap_or(false)
+            {
+                if let Some(hwnd) = find_window(&title) {
+                    if let Some(w) = self.extra_windows.iter_mut().find(|w| w.id == id) {
+                        w.hwnd = Some(hwnd);
+                    }
+                    self.window_hwnds.insert(id, hwnd);
+                }
+            }
+            self.enter_window(id);
+            if vctx.input(|i| i.viewport().close_requested()) {
+                close = true;
+            } else {
+                self.handle_egui_keys(&vctx);
+                self.poll_active_url();
+                self.poll_engine_suggestions();
+                self.draw_window(ui);
+            }
+            self.leave_window();
+            if close {
+                vctx.send_viewport_cmd(ViewportCommand::Close);
+            }
+        });
+        if close {
+            self.close_extra_window(id);
+        }
+    }
+
+    /// Draw and place one window's UI. Its state is already live.
+    fn draw_window(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let web_area = crate::ui::render(self, ui);
+        self.sync_webview(web_area, &ctx);
+        let mut delay = Duration::from_millis(250);
+        if self.tabs.iter().any(|t| t.panes.iter().any(|p| p.loading)) || self.hide.active {
+            delay = Duration::from_millis(80);
+        }
+        ctx.request_repaint_after(delay);
+    }
+
+    /// Forget pages in every window's placement list, so the window that
+    /// loses them does not hide them after another window shows them.
+    fn forget_shown(&mut self, ids: &[u64]) {
+        self.web_shown.retain(|(id, _)| !ids.contains(id));
+        for state in self.window_states.values_mut() {
+            state.web_shown.retain(|(id, _)| !ids.contains(id));
+        }
+    }
+
+    fn close_extra_window(&mut self, id: u64) {
+        let root_hwnd = self.window_hwnds.get(&0).copied();
+        // Its pages go back to the main window, hidden until it wants them.
+        for tab in &mut self.tabs {
+            if tab.window != id {
+                continue;
+            }
+            if let Some(hwnd) = root_hwnd {
+                for pane in &tab.panes {
+                    if let Some(wv) = &pane.webview {
+                        let _ = wv.reparent(hwnd);
+                        let _ = wv.set_visible(false);
+                    }
+                }
+            }
+            tab.window = 0;
+        }
+        self.extra_windows.retain(|w| w.id != id);
+        self.window_hwnds.remove(&id);
+        self.window_states.remove(&id);
+        self.repaint.request_repaint();
+    }
+
+    /// Keep the other windows off a tab that just closed, and off workspaces
+    /// that went away.
+    fn fix_other_windows(&mut self) {
+        let tab_spaces: Vec<(u64, u64)> = self.tabs.iter().map(|t| (t.id, t.space)).collect();
+        let space_ids: Vec<u64> = self.spaces.iter().map(|s| s.id).collect();
+        for state in self.window_states.values_mut() {
+            let known = tab_spaces.iter().find(|(id, _)| *id == state.active_id);
+            let space_ok = space_ids.contains(&state.active_space);
+            if known.is_none() || !space_ok {
+                let next = tab_spaces
+                    .iter()
+                    .find(|(_, space)| *space == state.active_space)
+                    .or_else(|| tab_spaces.first());
+                if let Some((id, space)) = next {
+                    state.active_id = *id;
+                    state.active_space = *space;
                 }
             }
         }
@@ -5702,6 +6227,7 @@ mod tests {
                 CtxAct::DuplicateTab,
                 CtxAct::TogglePin,
                 CtxAct::NewGroup,
+                CtxAct::NewWindow,
                 CtxAct::CloseTab
             ]
         );
@@ -5893,6 +6419,7 @@ mod tests {
             layout: PaneNode::Leaf(1),
             space: 1,
             group: None,
+            window: 0,
         }
     }
 
