@@ -1021,6 +1021,8 @@ pub struct App {
     pub extension_update_rx: Option<std::sync::mpsc::Receiver<ExtensionUpdate>>,
     /// A round of filter-list downloads running on a worker thread.
     pub filter_update_rx: Option<std::sync::mpsc::Receiver<Result<usize, String>>>,
+    /// A connection check running on a worker thread: the exit address.
+    pub proxy_check_rx: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
     /// The folder the bookmarks panel is showing; new bookmarks land in it.
     pub bookmark_folder: Option<u64>,
     /// A bookmark being edited in the panel.
@@ -1328,6 +1330,7 @@ impl App {
             extension_meta,
             extension_update_rx: None,
             filter_update_rx: None,
+            proxy_check_rx: None,
             bookmark_folder: None,
             editing_bookmark: None,
             renaming_folder: None,
@@ -1569,6 +1572,22 @@ impl App {
                         );
                     }
                     Err(err) => self.toast(err, Icon::Warning),
+                }
+            }
+        }
+        // A connection check that finished.
+        if let Some(rx) = &self.proxy_check_rx {
+            if let Ok(result) = rx.try_recv() {
+                self.proxy_check_rx = None;
+                match result {
+                    Ok(address) => self.toast(
+                        format!("{} {address}", crate::i18n::tr("Connected as")),
+                        Icon::Globe,
+                    ),
+                    Err(err) => self.toast(
+                        format!("{}: {err}", crate::i18n::tr("Connection check failed")),
+                        Icon::Warning,
+                    ),
                 }
             }
         }
@@ -3779,6 +3798,22 @@ impl App {
             crate::i18n::tr("Downloading filter lists…"),
             Icon::Download,
         );
+        ctx.request_repaint();
+    }
+
+    /// Ask where the proxy text leads, on a worker thread: the exit address
+    /// and country, so a VPN or Tor can be seen to be working.
+    pub fn check_proxy(&mut self, ctx: &egui::Context) {
+        if self.proxy_check_rx.is_some() {
+            return;
+        }
+        let proxy = self.proxy_text.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(crate::net::exit_address(&proxy));
+        });
+        self.proxy_check_rx = Some(rx);
+        self.toast(crate::i18n::tr("Checking the connection…"), Icon::Globe);
         ctx.request_repaint();
     }
 

@@ -1517,6 +1517,7 @@ enum SettingsAct {
     OpenExtensionsFolder,
     AgentControl(bool),
     ApplyNetwork,
+    CheckProxy,
 }
 
 fn draw_settings(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
@@ -1885,6 +1886,24 @@ fn draw_settings(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
                 hairline_row(ui, r, pal);
             }
             {
+                // The usual local endpoints, filled in and applied at once.
+                let r = slot(ui, 40.0, inner_w, offset);
+                let mut x = r.left() + 4.0;
+                for (salt, label, value, w) in [
+                    ("proxy_direct", "Direct", "", 70.0),
+                    ("proxy_tor", "Tor", "socks5://127.0.0.1:9050", 60.0),
+                    ("proxy_http", "Local HTTP", "http://127.0.0.1:8080", 96.0),
+                ] {
+                    let b = Rect::from_min_size(pos2(x, r.top() + 6.0), vec2(w, 26.0));
+                    if widgets::quiet_button(ui, b, salt, i18n::tr(label), pal).clicked() {
+                        // Fill the field: Check tests it, Apply commits it.
+                        app.proxy_text = value.to_string();
+                    }
+                    x += w + 8.0;
+                }
+                hairline_row(ui, r, pal);
+            }
+            {
                 let field_w = if stacked { inner_w } else { 300.0f32.min(inner_w * 0.52) };
                 let r = slot(ui, 62.0, inner_w, offset);
                 let field_rect = if stacked {
@@ -1903,6 +1922,10 @@ fn draw_settings(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
                 let apply_rect = Rect::from_min_size(pos2(r.left(), r.top() + 6.0), vec2(96.0, 26.0));
                 if widgets::quiet_button(ui, apply_rect, "apply_network", i18n::tr("Apply"), pal).clicked() {
                     actions.push(SettingsAct::ApplyNetwork);
+                }
+                let check_rect = Rect::from_min_size(pos2(r.left() + 104.0, r.top() + 6.0), vec2(140.0, 26.0));
+                if widgets::quiet_button(ui, check_rect, "check_proxy", i18n::tr("Check connection"), pal).clicked() {
+                    actions.push(SettingsAct::CheckProxy);
                 }
                 hairline_row(ui, r, pal);
             }
@@ -2045,6 +2068,7 @@ fn draw_settings(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
             SettingsAct::ExtensionEnabled(id, on) => app.set_extension_enabled(&id, on, &ctx),
             SettingsAct::AgentControl(on) => app.set_agent_control(on, &ctx),
             SettingsAct::ApplyNetwork => app.apply_network(&ctx),
+            SettingsAct::CheckProxy => app.check_proxy(&ctx),
             SettingsAct::OpenExtensionsFolder => {
                 let dir = app.store.extensions_dir.to_string_lossy().to_string();
                 app.open_external_path(&dir, false, &ctx);
