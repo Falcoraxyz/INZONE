@@ -2338,12 +2338,15 @@ impl App {
         let private = self.tabs[tab_idx].private;
         let combos = keys::all_combos(&self.prefs.shortcuts);
         let pip = keys::combo_for(keys::Action::FloatVideo, &self.prefs.shortcuts);
-        let initial = scripts::init_script(
+        let mut initial = scripts::init_script(
             self.prefs.adblock,
             &self.prefs.shield_paused,
             &combos,
             &pip,
         );
+        // YouTube ad data must be pruned before the page's own code runs.
+        initial.push('\n');
+        initial.push_str(&scripts::youtube_bootstrap_script());
         let wv_theme = self.wv_theme();
         let area = self.last_web_area.unwrap_or_else(|| self.initial_web_area());
         let bounds = wv_rect(area);
@@ -2539,6 +2542,16 @@ impl App {
                 }
             }
             let _ = wv.evaluate_script(&scripts::hidden_sync_script(&selectors));
+            // The scriptlets the lists call, once per address (a new page
+            // starts a fresh window, and the guard is per document).
+            let scriptlets = self.filters.scriptlets_for(&pane.url);
+            if !scriptlets.is_empty() {
+                let url = serde_json::to_string(&pane.url).unwrap_or_else(|_| "\"\"".into());
+                let guarded = format!(
+                    "if (window.__searchScriptletUrl !== {url}) {{ window.__searchScriptletUrl = {url}; {scriptlets} }}"
+                );
+                let _ = wv.evaluate_script(&guarded);
+            }
             let ads_on = self.prefs.adblock && !self.is_shield_paused(&site);
             let _ = wv.evaluate_script(&scripts::ads_script(ads_on));
             // The player's own ads need more than a request refused.

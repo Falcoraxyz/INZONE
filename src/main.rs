@@ -16,6 +16,7 @@ mod logic;
 mod net;
 mod netblock;
 mod scripts;
+mod scriptlets;
 mod store;
 mod theme;
 mod ui;

@@ -646,6 +646,79 @@ pub fn youtube_script() -> String {
     .to_string()
 }
 
+/// The same for YouTube, run at document start (before the page's own code):
+/// ad data is pruned out of player responses as they are parsed, so the first
+/// play has no ad to skip, and the player's ads are hidden as they appear.
+pub fn youtube_bootstrap_script() -> String {
+    r##"(function(){
+  const host = location.hostname;
+  if (host !== 'youtube.com' && !host.endsWith('.youtube.com')) return;
+  if (window.__searchYtOn) return;
+  window.__searchYtOn = true;
+  const adKeys = ['adPlacements', 'playerAds', 'adSlots', 'adBreakHeartbeatParams'];
+  const prune = (o) => {
+    if (!o || typeof o !== 'object') return;
+    for (const k of adKeys) { try { delete o[k] } catch (e) {} }
+    if (o.playerResponse && typeof o.playerResponse === 'object') {
+      for (const k of adKeys) { try { delete o.playerResponse[k] } catch (e) {} }
+    }
+  };
+  try {
+    const parse = JSON.parse;
+    JSON.parse = function (...args) {
+      const out = parse.apply(this, args);
+      try { prune(out) } catch (e) {}
+      return out;
+    };
+  } catch (e) {}
+  try {
+    const fetch_ = window.fetch;
+    window.fetch = function (...args) {
+      const answer = fetch_.apply(this, args);
+      const url = typeof args[0] === 'string' ? args[0] : (args[0] && args[0].url) || '';
+      if (url.indexOf('/youtubei/v1/') === -1) return answer;
+      return answer.then((resp) => {
+        try {
+          return new Proxy(resp, {
+            get(target, prop) {
+              if (prop === 'json') return async () => { const data = await target.clone().json(); try { prune(data) } catch (e) {} return data; };
+              const value = target[prop];
+              return typeof value === 'function' ? value.bind(target) : value;
+            },
+          });
+        } catch (e) { return resp; }
+      });
+    };
+  } catch (e) {}
+  const css = 'ytd-display-ad-renderer,ytd-promoted-sparkles-web-renderer,ytd-ad-slot-renderer,ytd-in-feed-ad-layout-renderer,#masthead-ad,#player-ads,.ytp-ad-overlay-container,.ytp-ad-image-overlay,.ytd-action-companion-ad-renderer{display:none !important;}';
+  const add = () => {
+    if (!document.head || document.getElementById('__search_yt_style')) return;
+    const s = document.createElement('style');
+    s.id = '__search_yt_style';
+    s.textContent = css;
+    document.head.appendChild(s);
+  };
+  add();
+  setInterval(() => {
+    add();
+    const player = document.querySelector('#movie_player, .html5-video-player');
+    if (player && player.classList.contains('ad-showing')) {
+      const video = player.querySelector('video');
+      if (video) {
+        try {
+          video.muted = true;
+          const d = video.duration;
+          if (isFinite(d) && d > 0) video.currentTime = d; else video.currentTime += 10;
+        } catch (e) {}
+      }
+      for (const b of player.querySelectorAll('.ytp-ad-skip-button, .ytp-skip-ad-button, .ytp-ad-skip-button-modern')) b.click();
+    }
+    for (const b of document.querySelectorAll('.ytp-ad-overlay-close-button')) b.click();
+  }, 500);
+})();"##
+    .to_string()
+}
+
 pub fn find_run_script(query: &str) -> String {
     let json = json!(query);
     format!("window.__searchFindRun && window.__searchFindRun({json});")
@@ -740,6 +813,7 @@ mod tests {
             reader_script(),
             reader_tune_script(740, 20),
             youtube_script(),
+            youtube_bootstrap_script(),
             float_video_script(),
 
             combos_script(&["ctrl+l".to_string()], "ctrl+shift+p"),

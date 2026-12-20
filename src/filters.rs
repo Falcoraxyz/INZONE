@@ -31,10 +31,10 @@ impl FilterSet {
                 .count();
             set.add_filter_list(text, ParseOptions::default());
         }
-        Self {
-            engine: Engine::new_with_filter_set(set),
-            rule_count,
-        }
+        let mut engine = Engine::new_with_filter_set(set);
+        // Scriptlets the lists call (`+js(...)`) are ours to provide.
+        engine.use_resources(crate::scriptlets::resources());
+        Self { engine, rule_count }
     }
 
     pub fn rule_count(&self) -> usize {
@@ -63,6 +63,11 @@ impl FilterSet {
             .hide_selectors
             .into_iter()
             .collect()
+    }
+
+    /// The scriptlets the lists want on this page, as JS.
+    pub fn scriptlets_for(&self, url: &str) -> String {
+        self.engine.url_cosmetic_resources(url).injected_script
     }
 }
 
@@ -173,6 +178,25 @@ mod tests {
         assert!(here.contains(&".ad-banner".to_string()));
         let elsewhere = f.cosmetic_for("https://other.test/");
         assert!(!elsewhere.contains(&".ad-banner".to_string()));
+    }
+
+    #[test]
+    fn scriptlets_from_the_lists_are_written_out() {
+        let f = set("example.com##+js(json-prune, ads.playerAds)\n");
+        let js = f.scriptlets_for("https://example.com/");
+        assert!(js.contains("jsonPrune("), "the list's scriptlet is invoked: {js}");
+        assert!(js.contains("function jsonPrune"), "its definition comes with it");
+        // Another site does not get it.
+        assert!(!f.scriptlets_for("https://other.test/").contains("jsonPrune("));
+
+        let f = set(
+            "example.com##+js(json-prune-fetch-response, adPlacements, , , propsToMatch, /\\/player/)\n",
+        );
+        let js = f.scriptlets_for("https://example.com/");
+        assert!(
+            js.contains("jsonPruneFetchResponse("),
+            "fetch responses are pruned too: {js}"
+        );
     }
 
     #[test]
