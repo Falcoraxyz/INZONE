@@ -620,8 +620,8 @@ pub enum UiEvent {
     ReaderResult { pane: u64, ok: bool, error: String },
     /// Picture-in-picture was asked for: did it work, and was it to close it.
     Pip { ok: bool, off: bool },
-    DownloadStarted { url: String, filename: String, path: String },
-    DownloadCompleted { url: String, path: Option<String>, success: bool },
+    DownloadStarted { url: String, filename: String, path: String, private: bool },
+    DownloadCompleted { url: String, path: Option<String>, success: bool, private: bool },
 }
 
 #[derive(Default)]
@@ -2026,26 +2026,45 @@ impl App {
                 url,
                 filename,
                 path,
+                private,
             } => {
-                let rec = DownloadRecord {
-                    id: self.next_download_id,
-                    url,
-                    filename,
-                    path,
-                    started_at: now_unix(),
-                    finished: false,
-                    success: false,
+                // A private tab's download is not written anywhere: not in
+                // the downloads list, not on disk as a record.
+                if !private {
+                    let rec = DownloadRecord {
+                        id: self.next_download_id,
+                        url,
+                        filename: filename.clone(),
+                        path,
+                        started_at: now_unix(),
+                        finished: false,
+                        success: false,
+                    };
+                    self.next_download_id += 1;
+                    self.downloads.push(rec);
+                    self.store.save_downloads(&self.downloads);
+                }
+                let mark = if private {
+                    format!(" · {}", crate::i18n::tr("private"))
+                } else {
+                    String::new()
                 };
-                self.next_download_id += 1;
-                self.downloads.push(rec.clone());
-                self.store.save_downloads(&self.downloads);
-                self.toast(format!("{} {}", crate::i18n::tr("Downloading"), rec.filename), Icon::Download);
+                self.toast(
+                    format!("{} {filename}{mark}", crate::i18n::tr("Downloading")),
+                    Icon::Download,
+                );
             }
             UiEvent::DownloadCompleted {
                 url,
                 path,
                 success,
+                private,
             } => {
+                // Nothing was recorded for a private download, and it must
+                // not mark an ordinary one finished.
+                if private {
+                    return;
+                }
                 let matching = self
                     .downloads
                     .iter()
@@ -2350,6 +2369,7 @@ impl App {
                         url,
                         filename,
                         path: path_string,
+                        private,
                     },
                 );
                 true
@@ -2366,6 +2386,7 @@ impl App {
                         url,
                         path: path.map(|p| p.to_string_lossy().to_string()),
                         success,
+                        private,
                     },
                 );
             }
@@ -4023,8 +4044,7 @@ impl App {
     // Reading mode
     // ------------------------------------------------------------------
 
-    pub fn toggle_reader(&mut self, ctx: &egui::Context) {
-        let Some(tab) = self.tabs.get(self.active) else {
+    pub fn toggle_reader(&mut self, ctx: &egui::Context) {        let Some(tab) = self.tabs.get(self.active) else {
             return;
         };
         if tab.is_blank() || tab.webview().is_none() {
@@ -4047,12 +4067,34 @@ impl App {
         self.field.tab_switch = false;
         if let Some(wv) = self.tabs[self.active].webview() {
             let _ = wv.evaluate_script(&scripts::reader_script());
+            let tune = scripts::reader_tune_script(
+                self.prefs.reader_width.px(),
+                self.prefs.reader_size.px(),
+            );
+            let _ = wv.evaluate_script(&tune);
         }
         if self.panel != Panel::None {
             self.panel = Panel::None;
         }
         self.pending_focus_webview = true;
         ctx.request_repaint();
+    }
+
+    /// Apply the chosen reading width and text size to every open article.
+    pub fn tune_reader(&mut self) {
+        let script = scripts::reader_tune_script(
+            self.prefs.reader_width.px(),
+            self.prefs.reader_size.px(),
+        );
+        for tab in &self.tabs {
+            for pane in &tab.panes {
+                if pane.reading {
+                    if let Some(wv) = &pane.webview {
+                        let _ = wv.evaluate_script(&script);
+                    }
+                }
+            }
+        }
     }
 }
 

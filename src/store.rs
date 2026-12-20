@@ -38,10 +38,69 @@ impl ThemePref {
     }
 }
 
+/// How wide reading mode lays the article out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReaderWidth {
+    Narrow,
+    #[default]
+    Normal,
+    Wide,
+}
+
+impl ReaderWidth {
+    pub const ALL: [ReaderWidth; 3] = [ReaderWidth::Narrow, ReaderWidth::Normal, ReaderWidth::Wide];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ReaderWidth::Narrow => "Narrow",
+            ReaderWidth::Normal => "Normal",
+            ReaderWidth::Wide => "Wide",
+        }
+    }
+
+    pub fn px(self) -> u32 {
+        match self {
+            ReaderWidth::Narrow => 620,
+            ReaderWidth::Normal => 740,
+            ReaderWidth::Wide => 900,
+        }
+    }
+}
+
+/// The size of reading mode's article text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReaderSize {
+    Small,
+    #[default]
+    Normal,
+    Large,
+}
+
+impl ReaderSize {
+    pub const ALL: [ReaderSize; 3] = [ReaderSize::Small, ReaderSize::Normal, ReaderSize::Large];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ReaderSize::Small => "Small",
+            ReaderSize::Normal => "Normal",
+            ReaderSize::Large => "Large",
+        }
+    }
+
+    pub fn px(self) -> u32 {
+        match self {
+            ReaderSize::Small => 18,
+            ReaderSize::Normal => 20,
+            ReaderSize::Large => 23,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
-pub struct WindowPrefs {
-    pub x: Option<f32>,
+pub struct WindowPrefs {    pub x: Option<f32>,
     pub y: Option<f32>,
     pub width: f32,
     pub height: f32,
@@ -66,6 +125,9 @@ pub struct Prefs {
     pub theme: ThemePref,
     /// The language of the interface; English when a file has none.
     pub language: Lang,
+    /// Reading mode's column width and text size.
+    pub reader_width: ReaderWidth,
+    pub reader_size: ReaderSize,
     pub engine: SearchEngine,
     /// Suggestions from history and bookmarks in the field.
     pub suggestions: bool,
@@ -98,6 +160,8 @@ impl Default for Prefs {
         Self {
             theme: ThemePref::System,
             language: Lang::English,
+            reader_width: ReaderWidth::Normal,
+            reader_size: ReaderSize::Normal,
             engine: SearchEngine::Google,
             suggestions: true,
             engine_suggestions: false,

@@ -542,12 +542,12 @@ const INIT_TEMPLATE: &str = r##"(function () {
         const readerCss = [
           'html,body{margin:0!important;padding:0!important;background:#fbfaf7!important;color:#1f2328!important;max-width:none!important;height:auto!important;overflow:auto!important;}',
           'body{-webkit-font-smoothing:antialiased;}',
-          '#__search_reader_root{box-sizing:border-box;max-width:740px;margin:0 auto;padding:64px 28px 110px;font-family:Georgia,"Iowan Old Style","Palatino Linotype","Book Antiqua",serif;}',
+          '#__search_reader_root{box-sizing:border-box;max-width:var(--r-width,740px);margin:0 auto;padding:64px 28px 110px;font-family:Georgia,"Iowan Old Style","Palatino Linotype","Book Antiqua",serif;}',
           '#__search_reader_root .__r-meta{font-family:"Segoe UI",system-ui,sans-serif;font-size:13px;color:#6b6f76;display:flex;gap:10px;flex-wrap:wrap;align-items:center;letter-spacing:.01em;margin:0 0 18px;}',
           '#__search_reader_root .__r-dot{width:3px;height:3px;border-radius:50%;background:#a0a4aa;display:inline-block;}',
           '#__search_reader_root h1{font-size:clamp(30px,5vw,44px);line-height:1.12;letter-spacing:-.02em;font-weight:700;margin:0 0 26px;color:#15171a;}',
           '#__search_reader_root .__r-hero{width:100%;height:auto;max-height:520px;object-fit:cover;border-radius:10px;margin:0 0 30px;display:block;}',
-          '#__search_reader_root p{font-size:20px;line-height:1.7;margin:0 0 1.15em;}',
+          '#__search_reader_root p{font-size:var(--r-size,20px);line-height:1.7;margin:0 0 1.15em;}',
           '#__search_reader_root h2{font-size:28px;line-height:1.2;margin:1.6em 0 .5em;}',
           '#__search_reader_root h3{font-size:22px;line-height:1.3;margin:1.4em 0 .45em;}',
           '#__search_reader_root a{color:#1a56b0;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:2px;}',
@@ -558,13 +558,13 @@ const INIT_TEMPLATE: &str = r##"(function () {
           '#__search_reader_root pre{font-family:Consolas,monospace;font-size:14px;line-height:1.55;background:#f0eee9;padding:16px 18px;border-radius:8px;overflow:auto;}',
           '#__search_reader_root code{font-family:Consolas,monospace;font-size:.85em;background:#f0eee9;padding:1px 4px;border-radius:4px;}',
           '#__search_reader_root pre code{background:none;padding:0;}',
-          '#__search_reader_root ul,#__search_reader_root ol{padding-left:1.3em;margin:0 0 1.2em;font-size:20px;line-height:1.65;}',
+          '#__search_reader_root ul,#__search_reader_root ol{padding-left:1.3em;margin:0 0 1.2em;font-size:var(--r-size,20px);line-height:1.65;}',
           '#__search_reader_root table{border-collapse:collapse;width:100%;font-family:"Segoe UI",sans-serif;font-size:14px;margin:1.4em 0;}',
           '#__search_reader_root td,#__search_reader_root th{border:1px solid #ddd9d1;padding:8px 10px;text-align:left;}',
           '#__search_reader_root .__r-foot{font-family:"Segoe UI",system-ui,sans-serif;font-size:13px;color:#6b6f76;margin-top:44px;padding-top:18px;border-top:1px solid #e4e0d8;}',
           '#__search_reader_root .__r-foot a{color:inherit;}',
           '@media (prefers-color-scheme:dark){html,body{background:#17181a!important;color:#e8e6e1!important;}#__search_reader_root h1{color:#f3f1ec;}#__search_reader_root a{color:#86b6ff;}#__search_reader_root blockquote{color:#bcb9b1;border-color:#3a3b40;}#__search_reader_root pre,#__search_reader_root code{background:#23252a;}#__search_reader_root td,#__search_reader_root th{border-color:#35373d;}#__search_reader_root .__r-foot{border-color:#33353a;}}',
-          '@media (max-width:640px){#__search_reader_root{padding:40px 20px 80px;}#__search_reader_root p{font-size:18px;}}'
+          '@media (max-width:640px){#__search_reader_root{padding:40px 20px 80px;}#__search_reader_root p{font-size:calc(var(--r-size,20px) - 2px);}}'
         ].join('\n');
         const parts = [];
         parts.push('<article id="__search_reader_root">');
@@ -640,6 +640,13 @@ pub fn reader_script() -> String {
     "window.__searchReader && window.__searchReader();".to_string()
 }
 
+/// Set reading mode's column width and text size on the article already open.
+pub fn reader_tune_script(width: u32, size: u32) -> String {
+    format!(
+        "(function(){{var r=document.getElementById('__search_reader_root');if(!r)return;r.style.setProperty('--r-width','{width}px');r.style.setProperty('--r-size','{size}px');}})();"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -651,6 +658,10 @@ mod tests {
         assert!(js.contains("\"example.com\""));
         assert!(js.contains("__searchFindRun"));
         assert!(js.contains("__searchReader"));
+        assert!(js.contains("var(--r-width,740px)"), "reading width is a variable");
+        assert!(js.contains("var(--r-size,20px)"), "reading text is a variable");
+        assert!(reader_tune_script(900, 23).contains("900px"));
+        assert!(reader_tune_script(900, 23).contains("23px"));
         assert!(js.ends_with("})();"));
         assert!(!js.contains("__AD_GLOBAL__"));
         let off = init_script(false, &[], &[], "");
@@ -690,6 +701,7 @@ mod tests {
             hide_start_script(),
             hide_cancel_script(),
             reader_script(),
+            reader_tune_script(740, 20),
             float_video_script(),
 
             combos_script(&["ctrl+l".to_string()], "ctrl+shift+p"),

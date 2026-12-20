@@ -71,7 +71,8 @@ page scripts.
   to switch tabs.
 - **Private tabs** (`Ctrl+Shift+N`) use an isolated WebView2 profile and are
   never written to history or the session.
-- **Find in page** (`Ctrl+F`), **reading mode** (`Ctrl+Shift+R`),
+- **Find in page** (`Ctrl+F`), **reading mode** (`Ctrl+Shift+R`, with its
+  column width and text size chosen in Settings),
   **hide anything for good** (`Ctrl+Shift+H`, review with `Ctrl+Shift+U`),
   and stripped tracking parameters (`utm_*`, `fbclid`, `gclid`, …) from
   addresses you open.

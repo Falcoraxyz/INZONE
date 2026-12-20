@@ -11,7 +11,7 @@ use eframe::egui::{
 use crate::app::{APP_NAME, App, Panel, VERSION};
 use crate::i18n::{self, Lang};
 use crate::logic::SearchEngine;
-use crate::store::ThemePref;
+use crate::store::{ReaderSize, ReaderWidth, ThemePref};
 use crate::theme::{self, Palette, family_semibold};
 use crate::widgets::{self, FieldLook, Icon};
 
@@ -1499,6 +1499,8 @@ fn two_line_label_text(ui: &Ui, left: f32, r: Rect, title: &str, subtitle: &str,
 enum SettingsAct {
     Theme(ThemePref),
     Language(Lang),
+    ReaderWidth(ReaderWidth),
+    ReaderSize(ReaderSize),
     Engine(SearchEngine),
     Suggestions(bool),
     EngineSuggestions(bool),
@@ -1586,6 +1588,42 @@ fn draw_settings(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
                 let sel = Lang::ALL.iter().position(|l| *l == app.prefs.language).unwrap_or(0);
                 if let Some(i) = segmented(ui, ctrl, "language_seg", &labels, sel, pal) {
                     actions.push(SettingsAct::Language(Lang::ALL[i]));
+                }
+                hairline_row(ui, r, pal);
+            }
+            {
+                let h = if stacked { 104.0 } else { 70.0 };
+                let r = slot(ui, h, inner_w, offset);
+                let ctrl_w = if stacked { inner_w } else { 246.0f32.min(inner_w * 0.5) };
+                let ctrl = if stacked {
+                    Rect::from_min_size(pos2(r.left(), r.top() + 60.0), vec2(ctrl_w, 34.0))
+                } else {
+                    Rect::from_min_size(pos2(r.right() - ctrl_w, r.top() + 18.0), vec2(ctrl_w, 34.0))
+                };
+                let label_w = if stacked { inner_w - 8.0 } else { (ctrl.left() - 18.0 - (r.left() + 4.0)).max(60.0) };
+                two_line_label(ui, r.left() + 4.0, r, "Reading width", "How wide the article sits.", pal, label_w);
+                let labels: Vec<&str> = ReaderWidth::ALL.iter().map(|w| i18n::tr(w.label())).collect();
+                let sel = ReaderWidth::ALL.iter().position(|w| *w == app.prefs.reader_width).unwrap_or(1);
+                if let Some(i) = segmented(ui, ctrl, "reader_width_seg", &labels, sel, pal) {
+                    actions.push(SettingsAct::ReaderWidth(ReaderWidth::ALL[i]));
+                }
+                hairline_row(ui, r, pal);
+            }
+            {
+                let h = if stacked { 104.0 } else { 70.0 };
+                let r = slot(ui, h, inner_w, offset);
+                let ctrl_w = if stacked { inner_w } else { 246.0f32.min(inner_w * 0.5) };
+                let ctrl = if stacked {
+                    Rect::from_min_size(pos2(r.left(), r.top() + 60.0), vec2(ctrl_w, 34.0))
+                } else {
+                    Rect::from_min_size(pos2(r.right() - ctrl_w, r.top() + 18.0), vec2(ctrl_w, 34.0))
+                };
+                let label_w = if stacked { inner_w - 8.0 } else { (ctrl.left() - 18.0 - (r.left() + 4.0)).max(60.0) };
+                two_line_label(ui, r.left() + 4.0, r, "Reading text size", "The article's text.", pal, label_w);
+                let labels: Vec<&str> = ReaderSize::ALL.iter().map(|s| i18n::tr(s.label())).collect();
+                let sel = ReaderSize::ALL.iter().position(|s| *s == app.prefs.reader_size).unwrap_or(1);
+                if let Some(i) = segmented(ui, ctrl, "reader_size_seg", &labels, sel, pal) {
+                    actions.push(SettingsAct::ReaderSize(ReaderSize::ALL[i]));
                 }
                 hairline_row(ui, r, pal);
             }
@@ -1975,6 +2013,16 @@ fn draw_settings(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
                 app.prefs.language = l;
                 i18n::set_language(l);
                 app.store.save_prefs(&app.prefs);
+            }
+            SettingsAct::ReaderWidth(w) => {
+                app.prefs.reader_width = w;
+                app.store.save_prefs(&app.prefs);
+                app.tune_reader();
+            }
+            SettingsAct::ReaderSize(s) => {
+                app.prefs.reader_size = s;
+                app.store.save_prefs(&app.prefs);
+                app.tune_reader();
             }
             SettingsAct::Engine(e) => app.set_engine(e, &ctx),
             SettingsAct::Suggestions(v) => app.set_suggestions(v, &ctx),
