@@ -53,6 +53,10 @@ page scripts.
 - **Workspaces**, the column's top level: named groups of tabs, each with its
   own tab list. Click one to switch, `+` to add, the small `×` to close one
   (its tabs move next door). The session remembers them all.
+- **Tab groups** inside a workspace: right-click a tab to start one, drag
+  tabs onto its header to add them, click the header to fold it. A group has
+  a name (double-click to rename), a colour and its own menu, and it comes
+  back with the session.
 - **A prefix key**, like tmux: `Ctrl+B` then a key.
 - **A command palette**: type `>` in the field for every command, or `Ctrl+K`
   to switch tabs.

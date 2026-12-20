@@ -7,7 +7,7 @@ use eframe::egui::{
 };
 
 use crate::app::{
-    App, ContextMenu, CtxAct, MenuTarget, Panel, context_rows,
+    App, ContextMenu, CtxAct, MenuTarget, Panel, context_rows, group_color,
 };
 use crate::logic;
 use crate::theme::{self, Palette, family_semibold};
@@ -16,6 +16,7 @@ use crate::widgets::{self, Icon};
 
 const ROW_H: f32 = 34.0;
 const ROW_GAP: f32 = 2.0;
+const GROUP_H: f32 = 24.0;
 const CAPTION_W: f32 = 40.0;
 
 enum SpaceAction {
@@ -34,6 +35,33 @@ struct RowInfo {
     pane_count: usize,
     playing_audio: bool,
     muted: bool,
+    /// The group's colour, when the tab is in one: the row is indented and
+    /// carries a small bar in that colour.
+    group_color: Option<Color32>,
+}
+
+#[derive(Clone)]
+struct GroupRow {
+    id: u64,
+    name: String,
+    color: usize,
+    collapsed: bool,
+    count: usize,
+}
+
+/// One line of the tab list: a group's header or a tab.
+enum SideRow {
+    Group(GroupRow),
+    Tab(RowInfo),
+}
+
+impl SideRow {
+    fn tab_id(&self) -> Option<u64> {
+        match self {
+            SideRow::Tab(info) => Some(info.id),
+            SideRow::Group(_) => None,
+        }
+    }
 }
 
 /// The standard window buttons, drawn in the app's own quiet style. They sit
@@ -419,32 +447,60 @@ pub fn draw(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
         pos2(rect.left() + 8.0, y),
         pos2(rect.right() - 2.0, bottom_bar_top - activity_h - 4.0),
     );
-    let rows: Vec<RowInfo> = app
+    // Groups are headers in the same list; their tabs follow, indented, and
+    // a collapsed group keeps its tabs out of the column.
+    let mut rows: Vec<SideRow> = Vec::new();
+    let mut seen_groups: Vec<u64> = Vec::new();
+    for (n, i) in app
         .tabs_in_space(app.active_space)
         .into_iter()
         .filter(|&i| !app.tabs[i].pinned)
         .enumerate()
-        .map(|(n, i)| {
-            let t = &app.tabs[i];
-            RowInfo {
-                id: t.id,
-                number: n + 1,
-                title: if t.title().trim().is_empty() {
-                    logic::title_from_url(t.url())
-                } else {
-                    t.title().to_string()
-                },
-                private: t.private,
-                // A tab whose page has never been made has nothing to spin for.
-                loading: t.focused().loading && t.webview().is_some(),
-                pane_count: t.panes.len(),
-                playing_audio: t.focused().playing_audio,
-                muted: t.focused().muted,
+    {
+        let t = &app.tabs[i];
+        let group = t
+            .group
+            .and_then(|gid| app.groups.iter().find(|g| g.id == gid && g.space == app.active_space));
+        if let Some(g) = group {
+            if !seen_groups.contains(&g.id) {
+                seen_groups.push(g.id);
+                let count = app
+                    .tabs
+                    .iter()
+                    .filter(|t| t.group == Some(g.id) && !t.pinned)
+                    .count();
+                rows.push(SideRow::Group(GroupRow {
+                    id: g.id,
+                    name: g.name.clone(),
+                    color: g.color,
+                    collapsed: g.collapsed,
+                    count,
+                }));
             }
-        })
-        .collect();
+            if g.collapsed {
+                continue;
+            }
+        }
+        rows.push(SideRow::Tab(RowInfo {
+            id: t.id,
+            number: n + 1,
+            title: if t.title().trim().is_empty() {
+                logic::title_from_url(t.url())
+            } else {
+                t.title().to_string()
+            },
+            private: t.private,
+            // A tab whose page has never been made has nothing to spin for.
+            loading: t.focused().loading && t.webview().is_some(),
+            pane_count: t.panes.len(),
+            playing_audio: t.focused().playing_audio,
+            muted: t.focused().muted,
+            group_color: group.map(|g| group_color(pal, g.color)),
+        }));
+    }
     let active_id = app.tabs[app.active].id;
     app.tab_row_centers.clear();
+    app.group_row_rects.clear();
 
     if tabs_area.height() > 10.0 {
         let mut tab_ui = widgets::child_ui(ui, tabs_area, Layout::top_down(Align::Min));
@@ -459,7 +515,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
             .show(&mut tab_ui, |ui| {
                 let row_w = ui.available_width().max(40.0);
                 if app.scroll_active_into_view {
-                    if let Some(pos) = rows.iter().position(|r| r.id == active_id) {
+                    if let Some(pos) = rows.iter().position(|r| r.tab_id() == Some(active_id)) {
                         // A rough row rect is enough for ScrollArea to centre it.
                         let approx = Rect::from_min_size(
                             pos2(tabs_area.left(), tabs_area.top() + pos as f32 * (ROW_H + ROW_GAP)),
@@ -468,16 +524,26 @@ pub fn draw(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
                         ui.scroll_to_rect(approx, Some(Align::Center));
                     }
                 }
-                for info in &rows {
-                    let (alloc_rect, response) =
-                        ui.allocate_exact_size(vec2(row_w, ROW_H), Sense::click_and_drag());
-                    let response = widgets::with_label(response, info.title.clone());
-                    let is_active = info.id == active_id;
-                    app.tab_row_centers.push((info.id, alloc_rect.center().y));
-                    draw_tab_row(app, ui, alloc_rect, info, is_active, &response, pal);
-                    if app.tabs.iter().all(|t| t.id != info.id) {
-                        // Closing this row mutated the list; stop drawing stale rows.
-                        break;
+                for row in &rows {
+                    match row {
+                        SideRow::Group(g) => {
+                            let (alloc_rect, response) = ui
+                                .allocate_exact_size(vec2(row_w, GROUP_H), Sense::click_and_drag());
+                            app.group_row_rects.push((g.id, alloc_rect));
+                            draw_group_row(app, ui, alloc_rect, g, &response, pal);
+                        }
+                        SideRow::Tab(info) => {
+                            let (alloc_rect, response) =
+                                ui.allocate_exact_size(vec2(row_w, ROW_H), Sense::click_and_drag());
+                            let response = widgets::with_label(response, info.title.clone());
+                            let is_active = info.id == active_id;
+                            app.tab_row_centers.push((info.id, alloc_rect.center().y));
+                            draw_tab_row(app, ui, alloc_rect, info, is_active, &response, pal);
+                            if app.tabs.iter().all(|t| t.id != info.id) {
+                                // Closing this row mutated the list; stop drawing stale rows.
+                                break;
+                            }
+                        }
                     }
                 }
                 // New tab row, always after the last tab.
@@ -554,9 +620,16 @@ fn draw_context_menu(app: &mut App, ui: &mut Ui, side: Rect, pal: &Palette) {
             .tab_index_by_id(id)
             .map(|i| app.tabs[i].pinned)
             .unwrap_or(false),
-        MenuTarget::Space(_) => false,
+        MenuTarget::Space(_) | MenuTarget::Group(_) => false,
     };
-    let rows = context_rows(menu.target, pinned, app.spaces.len());
+    let grouped = match menu.target {
+        MenuTarget::Tab(id) => app
+            .tab_index_by_id(id)
+            .map(|i| app.tabs[i].group.is_some())
+            .unwrap_or(false),
+        _ => false,
+    };
+    let rows = context_rows(menu.target, pinned, app.spaces.len(), grouped);
     let row_h = 27.0;
     let w = 196.0;
     let h = rows.len() as f32 * row_h + 12.0;
@@ -623,7 +696,11 @@ fn draw_context_menu(app: &mut App, ui: &mut Ui, side: Rect, pal: &Palette) {
 fn run_ctx_action(app: &mut App, act: CtxAct, target: MenuTarget, ctx: &egui::Context) {
     let tab_idx = match target {
         MenuTarget::Tab(id) => app.tab_index_by_id(id),
-        MenuTarget::Space(_) => None,
+        MenuTarget::Space(_) | MenuTarget::Group(_) => None,
+    };
+    let group_id = match target {
+        MenuTarget::Group(id) => Some(id),
+        _ => None,
     };
     match act {
         CtxAct::NewTab => app.new_blank_tab(false, ctx),
@@ -665,6 +742,43 @@ fn run_ctx_action(app: &mut App, act: CtxAct, target: MenuTarget, ctx: &egui::Co
                 app.close_space(id, ctx)
             }
         }
+        CtxAct::NewGroup => {
+            if let Some(i) = tab_idx {
+                let id = app.tabs[i].id;
+                app.new_group_from_tab(id);
+            }
+        }
+        CtxAct::RemoveGroup => {
+            if let Some(i) = tab_idx {
+                let id = app.tabs[i].id;
+                app.set_tab_group(id, None);
+            }
+        }
+        CtxAct::ToggleGroup => {
+            if let Some(id) = group_id {
+                app.toggle_group(id);
+            }
+        }
+        CtxAct::RenameGroup => {
+            if let Some(id) = group_id {
+                let name = app.group_name(id).to_string();
+                let field = egui::Id::unique("group_rename_input");
+                ctx.memory_mut(|m| m.request_focus(field));
+                widgets::select_all_text(ctx, field, &name);
+                app.renaming_group = Some((id, name));
+                app.group_rename_focus = true;
+            }
+        }
+        CtxAct::GroupColor => {
+            if let Some(id) = group_id {
+                app.cycle_group_color(id);
+            }
+        }
+        CtxAct::Ungroup => {
+            if let Some(id) = group_id {
+                app.ungroup(id);
+            }
+        }
     }
 }
 
@@ -690,6 +804,12 @@ fn drop_dragged_tab(app: &mut App, ui: &Ui) {
             }
         }
     }
+    // Dropped on a group header: the tab joins that group.
+    let group_rows = app.group_row_rects.clone();
+    if let Some(group_id) = crate::app::space_drop_target(&group_rows, pointer) {
+        app.set_tab_group(drag_id, Some(group_id));
+        return;
+    }
     let py = pointer.y;
     let centers = app.tab_row_centers.clone();
     if centers.is_empty() || centers.iter().all(|(id, _)| *id != drag_id) {
@@ -705,6 +825,21 @@ fn drop_dragged_tab(app: &mut App, ui: &Ui) {
         }
     }
     let target_id = centers.get(target).map(|(id, _)| *id).unwrap_or(drag_id);
+    // A tab takes the group of the row it lands on, or leaves its own when
+    // dropped among ungrouped tabs.
+    let target_group = app
+        .tab_index_by_id(target_id)
+        .and_then(|i| app.tabs[i].group);
+    let drag_group = app
+        .tab_index_by_id(drag_id)
+        .and_then(|i| app.tabs[i].group);
+    if target_group != drag_group {
+        app.set_tab_group(drag_id, target_group);
+        if target_group.is_some() {
+            // set_tab_group already placed it after the group's last tab.
+            return;
+        }
+    }
     if let (Some(from_idx), Some(to_idx)) = (app.tab_index_by_id(drag_id), app.tab_index_by_id(target_id)) {
         if from_idx != to_idx && to_idx < app.tabs.len() {
             app.move_tab(drag_id, to_idx);
@@ -819,6 +954,127 @@ fn draw_spinner(painter: &egui::Painter, center: Pos2, radius: f32, time: f64, c
     painter.add(egui::Shape::line(pts, egui::Stroke::new(1.5, color)));
 }
 
+/// A group's header: a chevron, a colour dot, its name (double-click to
+/// rename) and how many tabs it holds. A right click opens its menu.
+fn draw_group_row(
+    app: &mut App,
+    ui: &mut Ui,
+    alloc_rect: Rect,
+    g: &GroupRow,
+    response: &egui::Response,
+    pal: &Palette,
+) {
+    let row = alloc_rect.shrink2(vec2(0.0, 1.0));
+    if response.hovered() {
+        ui.painter()
+            .rect_filled(row, CornerRadius::same(3), pal.hover);
+    }
+    if response.secondary_clicked() {
+        if let Some(p) = ui.ctx().pointer_interact_pos() {
+            app.context_menu = Some(ContextMenu {
+                target: MenuTarget::Group(g.id),
+                pos: p,
+            });
+        }
+    }
+    // A click folds or unfolds; a double click renames instead.
+    if app.renaming_group.as_ref().map(|(id, _)| *id) != Some(g.id) {
+        if response.double_clicked() {
+            let field = egui::Id::unique("group_rename_input");
+            ui.ctx().memory_mut(|m| m.request_focus(field));
+            widgets::select_all_text(ui.ctx(), field, &g.name);
+            app.renaming_group = Some((g.id, g.name.clone()));
+            app.group_rename_focus = true;
+        } else if response.clicked() {
+            app.toggle_group(g.id);
+        }
+    }
+
+    let cy = row.center().y;
+    let chevron_x = row.left() + 15.0;
+    let pts = if g.collapsed {
+        vec![
+            pos2(chevron_x - 2.5, cy - 4.0),
+            pos2(chevron_x - 2.5, cy + 4.0),
+            pos2(chevron_x + 3.0, cy),
+        ]
+    } else {
+        vec![
+            pos2(chevron_x - 4.0, cy - 2.0),
+            pos2(chevron_x + 4.0, cy - 2.0),
+            pos2(chevron_x, cy + 3.0),
+        ]
+    };
+    ui.painter()
+        .add(egui::Shape::convex_polygon(pts, pal.muted, Stroke::NONE));
+    let tint = group_color(pal, g.color);
+    ui.painter()
+        .circle_filled(pos2(row.left() + 27.0, cy), 3.0, tint);
+
+    let name_left = row.left() + 34.0;
+    let count_right = row.right() - 12.0;
+    let mut commit = false;
+    {
+        let renaming = app.renaming_group.as_mut().filter(|(id, _)| *id == g.id);
+        if let Some((_, text)) = renaming {
+            let edit_rect = Rect::from_min_max(
+                pos2(name_left, row.top() + 1.0),
+                pos2(count_right - 18.0, row.bottom() - 1.0),
+            );
+            let mut child = widgets::child_ui(ui, edit_rect, Layout::left_to_right(Align::Center));
+            let id = egui::Id::unique("group_rename_input");
+            let _ = egui::TextEdit::singleline(text)
+                .id(id)
+                .frame(egui::Frame::NONE)
+                .font(FontId::new(11.5, FontFamily::Proportional))
+                .text_color(pal.ink)
+                .margin(egui::Margin::symmetric(2, 0))
+                .show(&mut child);
+            // The field only exists now: take the keyboard once it has drawn.
+            if app.group_rename_focus {
+                child.ctx().memory_mut(|m| m.request_focus(id));
+                app.group_rename_focus = false;
+            }
+            if child
+                .ctx()
+                .input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter))
+            {
+                commit = true;
+            }
+        } else {
+            let font = FontId::new(11.5, family_semibold());
+            let color = if g.collapsed { pal.muted } else { pal.ink };
+            let name = widgets::truncate_to_width(
+                ui.painter(),
+                &g.name,
+                &font,
+                color,
+                (count_right - 18.0 - name_left).max(10.0),
+            );
+            ui.painter().text(
+                pos2(name_left, cy),
+                Align2::LEFT_CENTER,
+                name,
+                font,
+                color,
+            );
+            ui.painter().text(
+                pos2(count_right, cy),
+                Align2::RIGHT_CENTER,
+                g.count.to_string(),
+                FontId::new(10.0, FontFamily::Proportional),
+                pal.faint,
+            );
+        }
+    }
+    if commit {
+        if let Some((id, text)) = app.renaming_group.take() {
+            crate::app::apply_group_name(&mut app.groups, id, &text);
+            app.session_dirty = true;
+        }
+    }
+}
+
 fn draw_tab_row(
     app: &mut App,
     ui: &mut Ui,
@@ -861,10 +1117,20 @@ fn draw_tab_row(
         }
     }
 
+    // A grouped tab is indented and wears its group's colour.
+    let indent = if info.group_color.is_some() { 10.0 } else { 0.0 };
+    if let Some(tint) = info.group_color {
+        let bar = Rect::from_min_size(
+            pos2(row.left() + 7.0, row.center().y - 6.0),
+            vec2(2.0, 12.0),
+        );
+        ui.painter().rect_filled(bar, CornerRadius::same(1), tint);
+    }
+
     // herdr's rows lead with the workspace number; the live one is in the
     // accent colour, the rest recede.
     ui.painter().text(
-        pos2(row.left() + 30.0, row.center().y),
+        pos2(row.left() + 30.0 + indent, row.center().y),
         Align2::RIGHT_CENTER,
         info.number.to_string(),
         FontId::new(11.5, family_semibold()),
@@ -882,7 +1148,7 @@ fn draw_tab_row(
         row.right() - 4.0
     };
 
-    let text_left = row.left() + 40.0;
+    let text_left = row.left() + 40.0 + indent;
     let mut text_right = icons_left - 4.0;
     if info.loading {
         let spinner_x = icons_left - 9.0;

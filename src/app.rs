@@ -298,6 +298,8 @@ pub struct Tab {
     pub layout: PaneNode,
     /// The workspace this tab belongs to.
     pub space: u64,
+    /// The tab group it is in, if any.
+    pub group: Option<u64>,
 }
 
 impl Tab {
@@ -430,6 +432,18 @@ pub struct Space {
     pub name: String,
 }
 
+/// A named, coloured group of tabs inside one workspace. Collapsed groups
+/// keep their tabs out of the column.
+#[derive(Debug, Clone)]
+pub struct Group {
+    pub id: u64,
+    pub space: u64,
+    pub name: String,
+    /// Index into the palette's group colours.
+    pub color: usize,
+    pub collapsed: bool,
+}
+
 /// A bookmark being edited in the panel: what it is now, and the tags as
 /// typed (comma separated).
 #[derive(Debug, Clone)]
@@ -445,6 +459,7 @@ pub struct BookmarkEdit {
 pub enum MenuTarget {
     Tab(u64),
     Space(u64),
+    Group(u64),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -464,6 +479,12 @@ pub enum CtxAct {
     NewSpace,
     RenameSpace,
     CloseSpace,
+    NewGroup,
+    RemoveGroup,
+    ToggleGroup,
+    RenameGroup,
+    GroupColor,
+    Ungroup,
 }
 
 /// The rows of the menu for a target, as (action, label, key hint). Pure, so
@@ -472,6 +493,7 @@ pub fn context_rows(
     target: MenuTarget,
     pinned: bool,
     space_count: usize,
+    grouped: bool,
 ) -> Vec<(CtxAct, &'static str, &'static str)> {
     match target {
         MenuTarget::Tab(_) => {
@@ -484,6 +506,11 @@ pub fn context_rows(
                     "",
                 ),
             ];
+            if grouped {
+                rows.push((CtxAct::RemoveGroup, "Remove from group", ""));
+            } else {
+                rows.push((CtxAct::NewGroup, "New tab group", ""));
+            }
             if space_count > 1 {
                 rows.push((CtxAct::MoveSpace, "Move to next workspace", ""));
             }
@@ -500,6 +527,40 @@ pub fn context_rows(
             }
             rows
         }
+        MenuTarget::Group(_) => vec![
+            (CtxAct::ToggleGroup, "Collapse or expand", ""),
+            (CtxAct::RenameGroup, "Rename group", ""),
+            (CtxAct::GroupColor, "Change colour", ""),
+            (CtxAct::Ungroup, "Ungroup tabs", ""),
+        ],
+    }
+}
+
+/// The colour of a tab group, by index, from the palette's accents.
+pub fn group_color(pal: &Palette, index: usize) -> egui::Color32 {
+    match index % 6 {
+        0 => pal.accent,
+        1 => pal.mauve,
+        2 => pal.warning,
+        3 => pal.safe,
+        4 => pal.danger,
+        _ => pal.ink,
+    }
+}
+
+/// Apply a typed name to a group; a blank field keeps the old name. True
+/// when the group was found and renamed.
+pub fn apply_group_name(groups: &mut [Group], id: u64, text: &str) -> bool {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    match groups.iter_mut().find(|g| g.id == id) {
+        Some(g) => {
+            g.name = trimmed.to_string();
+            true
+        }
+        None => false,
     }
 }
 
@@ -690,6 +751,15 @@ pub struct App {
     pub renaming_space: Option<(u64, String)>,
     /// Where each workspace row was drawn, for dropping a dragged tab on one.
     pub space_row_rects: Vec<(u64, Rect)>,
+    pub groups: Vec<Group>,
+    pub next_group_id: u64,
+    /// The tab group being renamed in the column, with the text so far.
+    pub renaming_group: Option<(u64, String)>,
+    /// The group rename field was just made: take the keyboard once it has
+    /// drawn.
+    pub group_rename_focus: bool,
+    /// Where each group header was drawn, for dropping a dragged tab on one.
+    pub group_row_rects: Vec<(u64, Rect)>,
     /// The right-click menu, if one is open.
     pub context_menu: Option<ContextMenu>,
     /// A bookmark being dragged to another folder.
@@ -850,6 +920,27 @@ impl App {
             spaces[0].id
         };
 
+        // Tab groups come back with their workspace; one whose workspace is
+        // gone, or that has no name, is repaired rather than dropped.
+        let mut groups: Vec<Group> = session
+            .groups
+            .iter()
+            .filter(|g| spaces.iter().any(|s| s.id == g.space))
+            .map(|g| Group {
+                id: g.id,
+                space: g.space,
+                name: if g.name.trim().is_empty() {
+                    format!("group {}", g.id)
+                } else {
+                    g.name.clone()
+                },
+                color: g.color,
+                collapsed: g.collapsed,
+            })
+            .collect();
+        groups.sort_by_key(|g| g.id);
+        let next_group_id = groups.iter().map(|g| g.id).max().unwrap_or(0) + 1;
+
         let mut tabs: Vec<Tab> = Vec::new();
         let mut next_id = 1u64;
         let mut next_pane_id = 1u64;
@@ -889,6 +980,11 @@ impl App {
                     focused,
                     layout,
                     space,
+                    group: if groups.iter().any(|g| g.id == st.group && g.space == space) {
+                        Some(st.group)
+                    } else {
+                        None
+                    },
                 });
                 next_id += 1;
             }
@@ -922,6 +1018,7 @@ impl App {
                 focused,
                 layout: PaneNode::Leaf(focused),
                 space: active_space,
+                group: None,
             });
             next_id += 1;
             0
@@ -949,6 +1046,11 @@ impl App {
             next_space_id,
             renaming_space: None,
             space_row_rects: Vec::new(),
+            groups,
+            next_group_id,
+            renaming_group: None,
+            group_rename_focus: false,
+            group_row_rects: Vec::new(),
             context_menu: None,
             dragging_bookmark: None,
             drag_space: None,
@@ -2742,6 +2844,7 @@ impl App {
             focused: pane_id,
             layout: PaneNode::Leaf(pane_id),
             space: self.active_space,
+            group: None,
         };
         let at = index.unwrap_or(self.tabs.len()).min(self.tabs.len());
         self.tabs.insert(at, tab);
@@ -2803,6 +2906,15 @@ impl App {
     pub fn activate_tab(&mut self, idx: usize, ctx: &egui::Context) {
         if idx >= self.tabs.len() {
             return;
+        }
+        // A tab summoned out of a collapsed group brings the group open.
+        if let Some(gid) = self.tabs[idx].group {
+            if let Some(g) = self.groups.iter_mut().find(|g| g.id == gid) {
+                if g.collapsed {
+                    g.collapsed = false;
+                    self.session_dirty = true;
+                }
+            }
         }
         self.active = idx;
         self.active_space = self.tabs[idx].space;
@@ -2871,6 +2983,8 @@ impl App {
             drop(pane.webview);
         }
         self.web_shown.retain(|(id, _)| !pane_ids.contains(id));
+        // A group whose last tab just closed goes away too.
+        self.prune_groups();
         self.session_dirty = true;
         self.close_find_bar_silent();
         self.cancel_hide_silent();
@@ -2952,12 +3066,14 @@ impl App {
         let title = self.tabs[idx].title().to_string();
         let private = self.tabs[idx].private;
         let pinned = self.tabs[idx].pinned;
+        let group = self.tabs[idx].group;
         let insert_at = (idx + 1).min(self.tabs.len());
         self.close_find_bar_silent();
         self.cancel_hide_silent();
         self.panel = Panel::None;
         self.activate_blank_field_reset();
         let new_idx = self.add_tab(Some(url), Some(title), private, pinned, true, Some(insert_at));
+        self.tabs[new_idx].group = group;
         self.active = new_idx;
         self.scroll_active_into_view = true;
         self.ensure_focused_webview();
@@ -2990,6 +3106,11 @@ impl App {
         if let Some(t) = self.tabs.get_mut(idx) {
             if t.pinned != pinned {
                 t.pinned = pinned;
+                if pinned {
+                    // Pinned tabs are tiles, outside the grouped list.
+                    t.group = None;
+                    self.prune_groups();
+                }
                 self.session_dirty = true;
                 self.scroll_active_into_view = true;
             }
@@ -4255,6 +4376,7 @@ impl App {
                     focused: tab.focus_index(),
                     layout: Some(to_session_node(&tab.layout, &tab.panes)),
                     space: tab.space,
+                    group: tab.group.unwrap_or(0),
                 }
             })
             .collect();
@@ -4272,6 +4394,7 @@ impl App {
                 focused: 0,
                 layout: None,
                 space: 0,
+                group: 0,
             })
             .collect();
         let spaces: Vec<store::SessionSpace> = self
@@ -4288,6 +4411,17 @@ impl App {
             closed,
             spaces,
             active_space: self.active_space,
+            groups: self
+                .groups
+                .iter()
+                .map(|g| store::SessionGroup {
+                    id: g.id,
+                    space: g.space,
+                    name: g.name.clone(),
+                    color: g.color,
+                    collapsed: g.collapsed,
+                })
+                .collect(),
         };
         self.store.save_session(&session);
         self.session_dirty = false;
@@ -4534,6 +4668,20 @@ fn move_item<T>(v: &mut Vec<T>, from: usize, to: usize) {
     }
     let item = v.remove(from);
     v.insert(to.min(v.len()), item);
+}
+
+/// Where a tab goes in the list once it joins `group`: right after the
+/// group's last member, as an index in the list after the tab is taken out.
+/// None when it is already that member, or the group has none.
+fn group_insert_target(group_of: &[Option<u64>], from: usize, group: u64) -> Option<usize> {
+    if from >= group_of.len() {
+        return None;
+    }
+    let last = group_of.iter().rposition(|g| *g == Some(group))?;
+    if last == from {
+        return None;
+    }
+    Some(if from < last { last } else { last + 1 })
 }
 
 /// The workspace row under the pointer, if any.
@@ -5181,9 +5329,12 @@ impl App {
         for t in &mut self.tabs {
             if t.space == id {
                 t.space = neighbour;
+                t.group = None;
             }
         }
         self.spaces.remove(pos);
+        // The groups lived in the workspace that just closed.
+        self.groups.retain(|g| g.space != id);
         if self.active_space == id {
             self.active_space = neighbour;
             match self.tabs_in_space(neighbour).first() {
@@ -5207,6 +5358,9 @@ impl App {
             return;
         }
         self.tabs[tab_idx].space = space_id;
+        // Groups belong to one workspace: the tab leaves its group behind.
+        self.tabs[tab_idx].group = None;
+        self.prune_groups();
         if tab_idx == self.active {
             self.active_space = space_id;
         }
@@ -5238,6 +5392,114 @@ impl App {
         let next = wrap_index(i, delta, self.spaces.len());
         let id = self.spaces[next].id;
         self.switch_space(id, ctx);
+    }
+
+    // ------------------------------------------------------------------
+    // Tab groups
+    // ------------------------------------------------------------------
+
+    pub fn group_name(&self, id: u64) -> &str {
+        self.groups
+            .iter()
+            .find(|g| g.id == id)
+            .map(|g| g.name.as_str())
+            .unwrap_or("group")
+    }
+
+    /// Put a tab in a group (`Some`) or take it out (`None`). A tab joining a
+    /// group slides in after its last member, so the block stays together.
+    pub fn set_tab_group(&mut self, tab_id: u64, group: Option<u64>) {
+        let Some(idx) = self.tab_index_by_id(tab_id) else {
+            return;
+        };
+        if let Some(gid) = group {
+            if !self.groups.iter().any(|g| g.id == gid) {
+                return;
+            }
+        }
+        if self.tabs[idx].pinned || self.tabs[idx].group == group {
+            return;
+        }
+        self.tabs[idx].group = group;
+        if let Some(gid) = group {
+            let group_of: Vec<Option<u64>> = self.tabs.iter().map(|t| t.group).collect();
+            if let Some(to) = group_insert_target(&group_of, idx, gid) {
+                let active_id = self.tabs.get(self.active).map(|t| t.id);
+                move_item(&mut self.tabs, idx, to);
+                if let Some(aid) = active_id {
+                    if let Some(pos) = self.tabs.iter().position(|t| t.id == aid) {
+                        self.active = pos;
+                    }
+                }
+                self.scroll_active_into_view = true;
+            }
+        }
+        self.session_dirty = true;
+        self.tab_row_centers.clear();
+    }
+
+    /// Start a group with this tab as its first member.
+    pub fn new_group_from_tab(&mut self, tab_id: u64) {
+        let Some(idx) = self.tab_index_by_id(tab_id) else {
+            return;
+        };
+        if self.tabs[idx].pinned {
+            return;
+        }
+        let space = self.tabs[idx].space;
+        let id = self.next_group_id;
+        self.next_group_id += 1;
+        self.groups.push(Group {
+            id,
+            space,
+            name: format!("group {id}"),
+            color: (id as usize).saturating_sub(1) % 6,
+            collapsed: false,
+        });
+        self.set_tab_group(tab_id, Some(id));
+    }
+
+    pub fn toggle_group(&mut self, id: u64) {
+        if let Some(g) = self.groups.iter_mut().find(|g| g.id == id) {
+            g.collapsed = !g.collapsed;
+            self.session_dirty = true;
+            self.tab_row_centers.clear();
+        }
+    }
+
+    pub fn cycle_group_color(&mut self, id: u64) {
+        if let Some(g) = self.groups.iter_mut().find(|g| g.id == id) {
+            g.color = (g.color + 1) % 6;
+            self.session_dirty = true;
+        }
+    }
+
+    /// Delete a group, leaving its tabs open and ungrouped.
+    pub fn ungroup(&mut self, id: u64) {
+        for t in &mut self.tabs {
+            if t.group == Some(id) {
+                t.group = None;
+            }
+        }
+        self.groups.retain(|g| g.id != id);
+        self.session_dirty = true;
+    }
+
+    /// Drop groups that lost their workspace or their last tab, and clear
+    /// tab references to them.
+    pub fn prune_groups(&mut self) {
+        let space_ids: Vec<u64> = self.spaces.iter().map(|s| s.id).collect();
+        let tab_groups: Vec<u64> = self.tabs.iter().filter_map(|t| t.group).collect();
+        self.groups
+            .retain(|g| space_ids.contains(&g.space) && tab_groups.contains(&g.id));
+        let valid: Vec<u64> = self.groups.iter().map(|g| g.id).collect();
+        for t in &mut self.tabs {
+            if let Some(gid) = t.group {
+                if !valid.contains(&gid) {
+                    t.group = None;
+                }
+            }
+        }
     }
 }
 
@@ -5431,20 +5693,80 @@ mod tests {
 
     #[test]
     fn context_menus_offer_what_the_target_can_do() {
-        let tab_rows = context_rows(MenuTarget::Tab(3), false, 1);
+        let tab_rows = context_rows(MenuTarget::Tab(3), false, 1, false);
         let acts: Vec<CtxAct> = tab_rows.iter().map(|(a, _, _)| *a).collect();
-        assert_eq!(acts, vec![CtxAct::NewTab, CtxAct::DuplicateTab, CtxAct::TogglePin, CtxAct::CloseTab]);
+        assert_eq!(
+            acts,
+            vec![
+                CtxAct::NewTab,
+                CtxAct::DuplicateTab,
+                CtxAct::TogglePin,
+                CtxAct::NewGroup,
+                CtxAct::CloseTab
+            ]
+        );
         assert_eq!(tab_rows[2].1, "Pin tab");
         // With a second workspace, moving becomes an option.
-        let with_spaces = context_rows(MenuTarget::Tab(3), true, 2);
+        let with_spaces = context_rows(MenuTarget::Tab(3), true, 2, false);
         assert!(with_spaces.iter().any(|(a, _, _)| *a == CtxAct::MoveSpace));
         assert_eq!(with_spaces[2].1, "Unpin tab");
+        // A grouped tab is offered the way out instead.
+        let grouped = context_rows(MenuTarget::Tab(3), false, 1, true);
+        assert!(grouped.iter().any(|(a, _, _)| *a == CtxAct::RemoveGroup));
+        assert!(!grouped.iter().any(|(a, _, _)| *a == CtxAct::NewGroup));
 
-        let space_rows = context_rows(MenuTarget::Space(1), false, 1);
+        let space_rows = context_rows(MenuTarget::Space(1), false, 1, false);
         let acts: Vec<CtxAct> = space_rows.iter().map(|(a, _, _)| *a).collect();
         assert_eq!(acts, vec![CtxAct::NewSpace, CtxAct::RenameSpace]);
-        let with_more = context_rows(MenuTarget::Space(1), false, 3);
+        let with_more = context_rows(MenuTarget::Space(1), false, 3, false);
         assert!(with_more.iter().any(|(a, _, _)| *a == CtxAct::CloseSpace));
+
+        let group_rows = context_rows(MenuTarget::Group(1), false, 1, false);
+        let acts: Vec<CtxAct> = group_rows.iter().map(|(a, _, _)| *a).collect();
+        assert_eq!(
+            acts,
+            vec![
+                CtxAct::ToggleGroup,
+                CtxAct::RenameGroup,
+                CtxAct::GroupColor,
+                CtxAct::Ungroup
+            ]
+        );
+    }
+
+    #[test]
+    fn a_group_name_is_trimmed_and_never_blank() {
+        let mut groups = vec![Group {
+            id: 3,
+            space: 1,
+            name: "docs".into(),
+            color: 0,
+            collapsed: false,
+        }];
+        assert!(apply_group_name(&mut groups, 3, "  rust notes "));
+        assert_eq!(groups[0].name, "rust notes");
+        assert!(!apply_group_name(&mut groups, 3, "   "));
+        assert_eq!(groups[0].name, "rust notes", "a blank field keeps the name");
+        assert!(!apply_group_name(&mut groups, 9, "other"), "no such group");
+    }
+
+    #[test]
+    fn a_tab_joining_a_group_lands_after_its_last_member() {
+        // Read after the tab's own group is set, so it counts itself.
+        let mut order = vec![Some(7u64), Some(7), None, Some(7), None];
+        order[2] = Some(7);
+        assert_eq!(group_insert_target(&order, 2, 7), Some(3));
+        move_item(&mut order, 2, 3);
+        assert_eq!(order, vec![Some(7), Some(7), Some(7), Some(7), None]);
+        // Already the last member: nothing to move.
+        assert_eq!(group_insert_target(&order, 3, 7), None);
+        // A group whose members are all before it is already whole.
+        let mut earlier = vec![Some(7u64), Some(7), None];
+        earlier[2] = Some(7);
+        assert_eq!(group_insert_target(&earlier, 2, 7), None);
+        // No group, no target.
+        assert_eq!(group_insert_target(&[None, None], 0, 7), None);
+        assert_eq!(group_insert_target(&[], 0, 7), None);
     }
 
     #[test]
@@ -5570,6 +5892,7 @@ mod tests {
             focused: 1,
             layout: PaneNode::Leaf(1),
             space: 1,
+            group: None,
         }
     }
 

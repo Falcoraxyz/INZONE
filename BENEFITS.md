@@ -48,10 +48,11 @@ one that only fetches URLs.
 tab by typing part of its name; a leading `>` turns the field into a command
 palette with everything the browser can do.
 
-**Tabs that stay out of the way.** Workspaces group tabs, panes split one tab
-into up to four pages side by side (nesting any way you like), pinned tabs
-shrink to tiles, and the whole thing comes back after a restart - with
-restored tabs waiting to load until you click them.
+**Tabs that stay out of the way.** Workspaces group tabs, tab groups fold
+related tabs together inside one, panes split one tab into up to four pages
+side by side (nesting any way you like), pinned tabs shrink to tiles, and the
+whole thing comes back after a restart - with restored tabs waiting to load
+until you click them.
 
 **A keyboard-first shell.** `Ctrl+B` is a tmux-style prefix: split, move,
 close. Every shortcut can be changed in Settings.

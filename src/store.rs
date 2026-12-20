@@ -229,6 +229,21 @@ pub struct SessionTab {
     pub layout: Option<SessionPaneNode>,
     /// The workspace this tab belongs to.
     pub space: u64,
+    /// The tab group it is in, if any: `0` is none, so older files restore
+    /// ungrouped.
+    pub group: u64,
+}
+
+/// A named, coloured group of tabs inside one workspace.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(default)]
+pub struct SessionGroup {
+    pub id: u64,
+    pub space: u64,
+    pub name: String,
+    /// Index into the palette's group colours.
+    pub color: usize,
+    pub collapsed: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -240,6 +255,8 @@ pub struct SessionData {
     /// The workspaces, in sidebar order, and the one in front.
     pub spaces: Vec<SessionSpace>,
     pub active_space: u64,
+    /// Tab groups, in creation order.
+    pub groups: Vec<SessionGroup>,
 }
 
 /// Addresses that can take part in a session. Private tabs are never written,
@@ -609,11 +626,19 @@ mod tests {
                     second: Box::new(SessionPaneNode::Leaf { index: 1 }),
                 }),
                 space: 1,
+                group: 4,
             }],
             active: 0,
             closed: vec![],
             spaces: vec![SessionSpace { id: 1, name: "main".into() }],
             active_space: 1,
+            groups: vec![SessionGroup {
+                id: 4,
+                space: 1,
+                name: "docs".into(),
+                color: 2,
+                collapsed: true,
+            }],
         };
         store.save_session(&session);
         assert_eq!(store.load_session(), session);
@@ -629,8 +654,10 @@ mod tests {
         assert_eq!(old.tabs[0].url, "https://old.test/");
         assert!(old.tabs[0].panes.is_empty());
         assert_eq!(old.tabs[0].focused, 0);
+        assert_eq!(old.tabs[0].group, 0, "an old tab is in no group");
         assert!(old.spaces.is_empty());
         assert_eq!(old.active_space, 0);
+        assert!(old.groups.is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
 

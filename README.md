@@ -31,9 +31,9 @@ it for the current user, with Start menu and Settings › Apps entries.
 - **One field.** Type an address or a few words; `Ctrl+K` switches to any open
   tab; a leading `>` is a command palette with everything the browser does.
 - **Tabs, workspaces and panes.** Tabs down the left, grouped into named
-  workspaces; a tab can split into up to four panes in any nesting, each with
-  its own page. `Ctrl+B` is a tmux-style prefix key. Sessions come back after a
-  restart.
+  workspaces and, inside them, tab groups that fold away; a tab can split into
+  up to four panes in any nesting, each with its own page. `Ctrl+B` is a
+  tmux-style prefix key. Sessions come back after a restart.
 - **Quiet privacy.** Ad and tracker requests are refused at the network level
   before they leave the PC; Adblock-style filter lists load from a folder;
   tracking parameters are stripped from addresses; hiding an element on a site
