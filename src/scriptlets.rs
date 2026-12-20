@@ -15,6 +15,7 @@ pub fn resources() -> Vec<Resource> {
     vec![
         resource("json-prune.js", &source(JSON_PRUNE)),
         resource("json-prune-fetch-response.js", &source(JSON_PRUNE_FETCH)),
+        resource("json-prune-xhr-response.js", &source(JSON_PRUNE_XHR)),
     ]
 }
 
@@ -123,6 +124,54 @@ const JSON_PRUNE_FETCH: &str = r#"function jsonPruneFetchResponse(props, require
       }
     });
   };
+}"#;
+
+/// `json-prune-xhr-response, props, required, excluded, propsToMatch, pattern`
+/// - the same pruning for XHR replies, by URL.
+const JSON_PRUNE_XHR: &str = r#"function jsonPruneXhrResponse(props, required, excluded, ...rest) {
+  if (!props || window.__jsonPruneXhrOn) return;
+  window.__jsonPruneXhrOn = true;
+  WALK_HERE
+  const wanted = rest.filter((a) => a && a !== 'propsToMatch').pop();
+  const matches = (url) => {
+    if (!wanted) return true;
+    const m = String(wanted).match(/^\/(.*)\/([a-z]*)$/);
+    try { return m ? new RegExp(m[1], m[2]).test(url) : url.indexOf(wanted) !== -1; } catch (e) { return false; }
+  };
+  const open = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function (method, url) {
+    try { this.__searchUrl = String(url || ''); } catch (e) {}
+    return open.apply(this, arguments);
+  };
+  const text = Object.getOwnPropertyDescriptor(XMLHttpRequest.prototype, 'responseText');
+  if (text && text.get) {
+    Object.defineProperty(XMLHttpRequest.prototype, 'responseText', {
+      configurable: true,
+      get() {
+        const raw = text.get.call(this);
+        if (this.__searchUrl && matches(this.__searchUrl) && typeof raw === 'string') {
+          try { const data = JSON.parse(raw); prune(data); return JSON.stringify(data); } catch (e) {}
+        }
+        return raw;
+      },
+    });
+  }
+  const response = Object.getOwnPropertyDescriptor(XMLHttpRequest.prototype, 'response');
+  if (response && response.get) {
+    Object.defineProperty(XMLHttpRequest.prototype, 'response', {
+      configurable: true,
+      get() {
+        const raw = response.get.call(this);
+        if (this.__searchUrl && matches(this.__searchUrl)) {
+          try {
+            if (raw && typeof raw === 'object') { prune(raw); }
+            else if (typeof raw === 'string') { const data = JSON.parse(raw); prune(data); return data; }
+          } catch (e) {}
+        }
+        return raw;
+      },
+    });
+  }
 }"#;
 
 fn source(template: &str) -> String {
