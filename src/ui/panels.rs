@@ -83,7 +83,7 @@ fn search_box(
     rect: Rect,
     pal: &Palette,
     query: &mut String,
-    hint: &str,
+    hint: &'static str,
     focus_pending: &mut bool,
 ) -> SearchOut {
     let ctx = ui.ctx().clone();
@@ -110,7 +110,7 @@ fn search_box(
         id,
         rect,
         query,
-        hint,
+        i18n::tr(hint),
         &look,
         Some(Icon::Search),
         focused,
@@ -139,7 +139,9 @@ fn list_body_ui<'a>(ui: &'a mut Ui, rect: Rect, top: f32, bottom_pad: f32) -> (U
     (body, body_rect)
 }
 
-fn draw_empty(ui: &mut Ui, rect: Rect, icon: Icon, title: &str, body: &str, pal: &Palette) {
+fn draw_empty(ui: &mut Ui, rect: Rect, icon: Icon, title: &'static str, body: &'static str, pal: &Palette) {
+    let title = i18n::tr(title);
+    let body = i18n::tr(body);
     let cx = rect.center().x;
     let cy = rect.top() + (rect.height() * 0.40).max(120.0);
     widgets::draw_icon(ui.painter(), pos2(cx, cy - 46.0), 30.0, icon, pal.faint);
@@ -171,14 +173,14 @@ fn fmt_dt(ts: i64) -> Option<DateTime<Local>> {
 
 fn date_group(ts: i64) -> String {
     let Some(dt) = fmt_dt(ts) else {
-        return "Earlier".into();
+        return i18n::tr("Earlier").into();
     };
     let today = Local::now().date_naive();
     let date = dt.date_naive();
     if date == today {
-        "Today".into()
+        i18n::tr("Today").into()
     } else if today.checked_sub_days(Days::new(1)) == Some(date) {
-        "Yesterday".into()
+        i18n::tr("Yesterday").into()
     } else {
         dt.format("%b %-d, %Y").to_string()
     }
@@ -776,7 +778,7 @@ fn draw_bookmarks(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
                         .iter()
                         .find(|(id, _)| *id == chosen)
                         .map(|(_, name)| name.clone())
-                        .unwrap_or_else(|| "All bookmarks".to_string());
+                        .unwrap_or_else(|| i18n::tr("All bookmarks").to_string());
                     let mut combo_child = widgets::child_ui(
                         ui,
                         combo_rect,
@@ -803,7 +805,7 @@ fn draw_bookmarks(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
                         widgets::child_ui(ui, tags_rect, Layout::left_to_right(Align::Center));
                     let _ = egui::TextEdit::singleline(&mut tags)
                         .id(tags_id)
-                        .hint_text("tags, comma separated")
+                        .hint_text(i18n::tr("tags, comma separated"))
                         .frame(egui::Frame::NONE)
                         .font(FontId::new(11.5, FontFamily::Proportional))
                         .text_color(pal.mauve)
@@ -814,10 +816,10 @@ fn draw_bookmarks(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
                         e.folder = chosen;
                         e.tags = tags.clone();
                     }
-                    if widgets::icon_button(ui, ok_rect, "bm_edit_ok", Icon::Check, pal, pal.safe, 14.0, Some("Save")).clicked() || enter {
+                    if widgets::icon_button(ui, ok_rect, "bm_edit_ok", Icon::Check, pal, pal.safe, 14.0, Some(i18n::tr("Save"))).clicked() || enter {
                         commit_edit = Some((b.id, title, chosen, tags));
                     }
-                    if widgets::icon_button(ui, cancel_rect, "bm_edit_cancel", Icon::Close, pal, pal.muted, 13.0, Some("Cancel")).clicked() {
+                    if widgets::icon_button(ui, cancel_rect, "bm_edit_cancel", Icon::Close, pal, pal.muted, 13.0, Some(i18n::tr("Cancel"))).clicked() {
                         cancel_edit = true;
                     }
                     continue;
@@ -1253,11 +1255,11 @@ fn draw_downloads(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
                 ui.painter().text(pos2(text_left, r.center().y - 10.0), Align2::LEFT_CENTER, name, name_font, pal.ink);
 
                 if show_button {
-                    let open = widgets::quiet_button(ui, open_rect, ("download_open", d.id), "Open", pal);
+                    let open = widgets::quiet_button(ui, open_rect, ("download_open", d.id), i18n::tr("Open"), pal);
                     if open.clicked() {
                         open_path = Some(d.path.clone());
                     }
-                    let folder = widgets::quiet_button(ui, folder_rect, ("download_folder", d.id), "Folder", pal);
+                    let folder = widgets::quiet_button(ui, folder_rect, ("download_folder", d.id), i18n::tr("Folder"), pal);
                     if folder.clicked() {
                         show_path = Some(d.path.clone());
                     }
@@ -1267,7 +1269,7 @@ fn draw_downloads(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
                     ui.painter().rect_filled(del_rect, CornerRadius::same(7), theme::mix(pal.ground, pal.danger, 0.12));
                 }
                 widgets::draw_icon(ui.painter(), del_rect.center(), 15.0, Icon::Trash, if del_hit.hovered() { pal.danger } else { pal.muted });
-                let del_hit = del_hit.on_hover_text("Remove from list");
+                let del_hit = del_hit.on_hover_text(i18n::tr("Remove from list"));
                 if del_hit.clicked() {
                     delete_id = Some(d.id);
                 }
@@ -1762,7 +1764,7 @@ fn draw_settings(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
                     ui.painter().text(
                         pos2(r.left() + 4.0, r.center().y),
                         Align2::LEFT_CENTER,
-                        action.label(),
+                        i18n::tr(action.label()),
                         FontId::new(12.5, FontFamily::Proportional),
                         pal.ink,
                     );
@@ -1778,7 +1780,7 @@ fn draw_settings(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
                         StrokeKind::Inside,
                     );
                     let shown = if is_capturing {
-                        "press keys…".to_string()
+                        i18n::tr("press keys…").to_string()
                     } else {
                         combo.clone()
                     };
@@ -1797,7 +1799,7 @@ fn draw_settings(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
                         FontId::new(11.0, FontFamily::Proportional),
                         color,
                     );
-                    let hit = widgets::with_label(hit, format!("{}: {combo}", action.label()));
+                    let hit = widgets::with_label(hit, format!("{}: {combo}", i18n::tr(action.label())));
                     if hit.clicked() {
                         app.capturing_shortcut = Some(*action);
                     }
@@ -1923,7 +1925,7 @@ fn draw_settings(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
                 if widgets::quiet_button(ui, add_rect, "ext_add", i18n::tr("Add extension…"), pal).clicked() {
                     actions.push(SettingsAct::AddExtension);
                 }
-                if widgets::quiet_button(ui, folder_rect, "ext_folder", "Open folder", pal).clicked() {
+                if widgets::quiet_button(ui, folder_rect, "ext_folder", i18n::tr("Open folder"), pal).clicked() {
                     actions.push(SettingsAct::OpenExtensionsFolder);
                 }
                 hairline_row(ui, r, pal);
