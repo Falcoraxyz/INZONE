@@ -8,6 +8,10 @@ It is a Windows port of **Search**, the Mac browser by Office Commun
 ([searchbrowser.app](https://searchbrowser.app)). The original Mac README is
 kept in [README-SEARCH.md](README-SEARCH.md).
 
+![INZONE's home page, with the command palette open](.github/inzone-home.png)
+
+![INZONE showing a page, with the tab column down the left](.github/inzone-page.png)
+
 - **Why use it** - for AI agents and for everyday work: [BENEFITS.md](BENEFITS.md)
 - **Build, run, install, everything else**: [README-Windows.md](README-Windows.md)
 
