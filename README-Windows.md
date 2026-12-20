@@ -89,7 +89,8 @@ page scripts.
   Brave's and uBlock Origin's lists from Brave's mirror into that folder;
   `>reload filter lists` picks up lists you add yourself. The scriptlets those
   lists call (`+js(...)`, such as `json-prune`) are INZONE's own small
-  implementations, not copied from another blocker.
+  implementations, and the update command also fetches Brave's own scriptlet
+  bundle so Brave's rules behave as they do in Brave.
 - **Extensions**: unpacked Chrome-style extensions load from the data
   folder's `Extensions` directory. Settings › Extensions adds one from a
   folder, removes one, or opens the folder; pages reload with the change.
