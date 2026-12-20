@@ -10,12 +10,26 @@ use base64::prelude::BASE64_STANDARD;
 
 use adblock::resources::{MimeType, Resource, ResourceType};
 
+/// The scriptlets INZONE writes itself.
 pub fn resources() -> Vec<Resource> {
     vec![
         resource("json-prune.js", &source(JSON_PRUNE)),
         resource("json-prune-fetch-response.js", &source(JSON_PRUNE_FETCH)),
     ]
 }
+
+/// Brave's own scriptlet bundle when it has been downloaded into the data
+/// folder, as `>update filter lists` does. Empty otherwise: our own
+/// implementations still cover the common ones.
+pub fn brave_resources(dir: &std::path::Path) -> Vec<Resource> {
+    let Ok(text) = std::fs::read_to_string(dir.join(BRAVE_RESOURCES_FILE)) else {
+        return Vec::new();
+    };
+    serde_json::from_str(&text).unwrap_or_default()
+}
+
+/// Brave's compiled scriptlet bundle, as fetched into the data folder.
+pub const BRAVE_RESOURCES_FILE: &str = "brave-resources.json";
 
 fn resource(name: &str, content: &str) -> Resource {
     Resource {
@@ -137,5 +151,34 @@ mod tests {
         assert!(prune.contains("const prune ="));
         assert!(fetch.contains("const prune ="));
         assert!(fetch.contains("new Proxy(resp"));
+    }
+
+    #[test]
+    #[ignore = "needs Brave's downloaded resource bundle"]
+    fn the_real_brave_bundle_parses() {
+        let dir = std::path::PathBuf::from(std::env::var_os("APPDATA").expect("APPDATA"))
+            .join("INZONE")
+            .join("Filters");
+        let brave = brave_resources(&dir);
+        assert!(brave.len() > 50, "the bundle has many scriptlets, got {}", brave.len());
+        assert!(brave.iter().any(|r| r.name == "brave-youtube-theater-fix.js"));
+    }
+
+    #[test]
+    fn brave_resources_load_when_present() {
+        let dir = std::env::temp_dir().join(format!("inzone-scriptlets-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(brave_resources(&dir).is_empty(), "nothing downloaded yet");
+        let one = vec![resource("brave-test.js", "function braveTest() {}")];
+        std::fs::write(
+            dir.join(BRAVE_RESOURCES_FILE),
+            serde_json::to_string(&one).unwrap(),
+        )
+        .unwrap();
+        let loaded = brave_resources(&dir);
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].name, "brave-test.js");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

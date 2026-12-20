@@ -17,8 +17,11 @@ pub struct FilterSet {
 }
 
 impl FilterSet {
-    /// Build one engine from every list's text.
-    pub fn from_lists(lists: impl IntoIterator<Item = String>) -> Self {
+    /// Build one engine from list texts and the scriptlets it may call.
+    fn with_resources(
+        lists: impl IntoIterator<Item = String>,
+        resources: Vec<adblock::resources::Resource>,
+    ) -> Self {
         let mut set = ListSet::new(false);
         let mut rule_count = 0;
         for text in lists {
@@ -32,8 +35,8 @@ impl FilterSet {
             set.add_filter_list(text, ParseOptions::default());
         }
         let mut engine = Engine::new_with_filter_set(set);
-        // Scriptlets the lists call (`+js(...)`) are ours to provide.
-        engine.use_resources(crate::scriptlets::resources());
+        // Scriptlets the lists call (`+js(...)`) are provided by the browser.
+        engine.use_resources(resources);
         Self { engine, rule_count }
     }
 
@@ -77,6 +80,11 @@ const MIRROR_META: &str =
     "https://raw.githubusercontent.com/brave/adblock-lists-mirror/lists/lists/metadata.json";
 const MIRROR_BASE: &str =
     "https://raw.githubusercontent.com/brave/adblock-lists-mirror/lists/lists/";
+
+/// Brave's compiled scriptlet bundle (MPL-2.0), fetched rather than copied
+/// into this MIT tree.
+const BRAVE_RESOURCES_URL: &str =
+    "https://raw.githubusercontent.com/brave/adblock-resources/master/dist/resources.json";
 
 /// The lists worth carrying: Brave's own rules (unbreak included) and
 /// uBlock Origin's main list, where the YouTube fixes live. Matched by URL.
@@ -127,11 +135,25 @@ pub fn download_brave_lists(dir: &Path) -> Result<usize, String> {
             .map_err(|e| format!("{name}: {e}"))?;
         saved += 1;
     }
+    // Brave's scriptlets too, so `+js(...)` rules behave as they do in Brave.
+    let mut resp = agent
+        .get(BRAVE_RESOURCES_URL)
+        .call()
+        .map_err(|e| format!("scriptlets: {e}"))?;
+    let text = resp
+        .body_mut()
+        .read_to_string()
+        .map_err(|e| format!("scriptlets: {e}"))?;
+    std::fs::write(dir.join(crate::scriptlets::BRAVE_RESOURCES_FILE), text)
+        .map_err(|e| format!("scriptlets: {e}"))?;
+    saved += 1;
     Ok(saved)
 }
 
-/// Load every `.txt` file in a folder as one filter set.
-pub fn load_folder(dir: &Path) -> FilterSet {    let mut lists = Vec::new();
+/// Load every `.txt` file in a folder as one filter set, with the scriptlets
+/// available there (Brave's bundle included when it was downloaded).
+pub fn load_folder(dir: &Path) -> FilterSet {
+    let mut lists = Vec::new();
     if let Ok(entries) = std::fs::read_dir(dir) {
         for entry in entries.flatten() {
             let path = entry.path();
@@ -142,7 +164,9 @@ pub fn load_folder(dir: &Path) -> FilterSet {    let mut lists = Vec::new();
             }
         }
     }
-    FilterSet::from_lists(lists)
+    let mut resources = crate::scriptlets::resources();
+    resources.extend(crate::scriptlets::brave_resources(dir));
+    FilterSet::with_resources(lists, resources)
 }
 
 #[cfg(test)]
@@ -150,7 +174,7 @@ mod tests {
     use super::*;
 
     fn set(rules: &str) -> FilterSet {
-        FilterSet::from_lists([rules.to_string()])
+        FilterSet::with_resources([rules.to_string()], crate::scriptlets::resources())
     }
 
     #[test]
