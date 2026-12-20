@@ -103,7 +103,7 @@ page scripts.
 |---|---|
 | `Ctrl+T` new tab · `Ctrl+Shift+N` new private tab · `Ctrl+W` close | `Ctrl+Shift+T` reopen closed · `Ctrl+Tab` next · `Ctrl+1`–`9` jump |
 | `Ctrl+L` address · `Ctrl+K` switch tab · `Ctrl+R` reload · `Ctrl+F` find | `Ctrl+Shift+R` reading mode · `Ctrl+Shift+H` hide · `Ctrl+Shift+U` review hidden |
-| `Ctrl+Shift+B` bookmark · `Ctrl+H` history · `Ctrl+J` downloads · `Ctrl+,` settings | `Ctrl+S` fold the column · `Alt+←` `Alt+→` back, forward · `F12` dev tools |
+| `Ctrl+Shift+B` bookmark · `Ctrl+H` history · `Ctrl+J` downloads · `Ctrl+,` settings | `Tab` or `Ctrl+S` fold the column · `Alt+←` `Alt+→` back, forward · `F12` dev tools |
 | `Ctrl+Shift+O` bookmarks · `Ctrl+Shift+P` float the video · `Ctrl+Shift+C` copy address | `Ctrl+Shift+V` paste and go · `Ctrl++` `Ctrl+-` `Ctrl+0` zoom |
 
 With `Ctrl+B` held as a prefix: `|` (or `s`) splits the focused pane side by

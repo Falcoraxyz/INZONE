@@ -52,8 +52,8 @@ it for the current user, with Start menu and Settings › Apps entries.
 
 `Ctrl+T` new tab · `Ctrl+W` close · `Ctrl+L` address · `Ctrl+F` find ·
 `Ctrl+Shift+R` reading mode · `Ctrl+Shift+H` hide something · `Ctrl+H`
-history · `Ctrl+J` downloads · `Ctrl+,` settings · `Alt+←` `Alt+→` back and
-forward.
+history · `Ctrl+J` downloads · `Ctrl+,` settings · `Tab` fold the column
+away · `Alt+←` `Alt+→` back and forward.
 
 With `Ctrl+B` as a prefix: `|` split right, `-` split down, `h/j/k/l` move
 between panes, `x` close pane, `c` new tab, `w` close tab. Every shortcut can

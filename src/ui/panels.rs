@@ -1908,7 +1908,7 @@ fn draw_settings(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
             section_heading(ui, inner_w, offset, "About", pal);
             {
                 let r = slot(ui, 132.0, inner_w, offset);
-                widgets::draw_icon(ui.painter(), pos2(r.left() + 26.0, r.top() + 34.0), 24.0, Icon::Inzone, pal.ink);
+                widgets::draw_app_logo(ui.painter(), pos2(r.left() + 26.0, r.top() + 34.0), 24.0, app.logo.as_ref(), pal.ink);
                 ui.painter().text(
                     pos2(r.left() + 48.0, r.top() + 26.0),
                     Align2::LEFT_CENTER,

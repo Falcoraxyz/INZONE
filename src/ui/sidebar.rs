@@ -148,11 +148,11 @@ pub fn draw(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
     // A small wordmark at the left of the title row identifies the window
     // without adding a toolbar.
     let center_y = title_rect.center().y;
-    widgets::draw_icon(
+    widgets::draw_app_logo(
         ui.painter(),
         pos2(rect.left() + 20.0, center_y),
         15.0,
-        Icon::Inzone,
+        app.logo.as_ref(),
         pal.muted,
     );
     ui.painter().text(
@@ -1441,41 +1441,58 @@ pub fn draw_collapsed(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
     ui.painter().rect_filled(rect, 0, pal.frame);
     let cy = rect.center().y;
 
-    let menu_rect = Rect::from_min_size(pos2(rect.left() + 6.0, cy - 16.0), vec2(32.0, 32.0));
-    let menu_hit = widgets::hit_button(ui, menu_rect, "rail_menu", true);
-    if menu_hit.hovered() || app.panel == Panel::Menu {
-        ui.painter().rect_filled(
-            menu_rect,
-            CornerRadius::same(8),
-            if app.panel == Panel::Menu { pal.wash } else { pal.hover },
-        );
-    }
-    widgets::draw_icon(
-        ui.painter(),
-        menu_rect.center(),
-        17.0,
-        Icon::Menu,
-        if app.panel == Panel::Menu || menu_hit.hovered() { pal.ink } else { pal.muted },
+    // The folded column keeps a boxed mark: the logo is the way back in.
+    let logo_rect = Rect::from_center_size(pos2(rect.left() + 24.0, cy), vec2(28.0, 28.0));
+    let logo_hit = widgets::hit_button(ui, logo_rect, "rail_logo", true);
+    ui.painter().rect_filled(
+        logo_rect,
+        CornerRadius::same(6),
+        if logo_hit.hovered() { pal.hover } else { pal.wash },
     );
-    let menu_hit = menu_hit.on_hover_text("Menu");
-    if menu_hit.clicked() {
+    ui.painter().rect_stroke(
+        logo_rect,
+        CornerRadius::same(6),
+        Stroke::new(
+            1.0,
+            if logo_hit.hovered() { pal.accent } else { pal.hairline },
+        ),
+        StrokeKind::Inside,
+    );
+    widgets::draw_app_logo(
+        ui.painter(),
+        logo_rect.center(),
+        17.0,
+        app.logo.as_ref(),
+        if logo_hit.hovered() { pal.ink } else { pal.muted },
+    );
+    let logo_hit = logo_hit.on_hover_text("Show the column (Tab)");
+    if logo_hit.clicked() {
         let ctx = ui.ctx().clone();
-        app.toggle_panel(Panel::Menu, &ctx);
+        app.set_sidebar_visible(true, &ctx);
     }
 
-    let caption_left = rect.right() - CAPTION_W * 3.0 - 4.0;
+    // Nothing else lives here: the strip is the mark, the name and the page.
     let drag_rect = Rect::from_min_max(
         pos2(rect.left() + 44.0, rect.top()),
-        pos2(caption_left, rect.bottom()),
+        pos2(rect.right(), rect.bottom()),
     );
     drag_title_area(app, ui, drag_rect, "rail_title_drag");
 
+    // The name beside the mark, then the page it is on.
     let text_left = rect.left() + 48.0;
-    let text_right = caption_left - 8.0;
+    ui.painter().text(
+        pos2(text_left, cy),
+        Align2::LEFT_CENTER,
+        "INZONE",
+        FontId::new(12.5, family_semibold()),
+        pal.ink,
+    );
+    let page_left = text_left + 62.0;
+    let text_right = rect.right() - 12.0;
     if let Some(toast) = app.toast.clone() {
         let pill = Rect::from_min_max(
-            pos2(text_left, cy - 13.0),
-            pos2(text_right.min(text_left + 460.0), cy + 13.0),
+            pos2(page_left, cy - 13.0),
+            pos2(text_right.min(page_left + 460.0), cy + 13.0),
         );
         let hit = widgets::hit_button(ui, pill, "rail_toast", true);
         if pill.width() > 40.0 {
@@ -1512,22 +1529,20 @@ pub fn draw_collapsed(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
             .get(app.active)
             .map(|t| t.title().to_string())
             .unwrap_or_else(|| "INZONE".into());
-        let font = FontId::new(12.5, family_semibold());
+        let font = FontId::new(12.5, FontFamily::Proportional);
         let text = widgets::truncate_to_width(
             ui.painter(),
             &title,
             &font,
             pal.muted,
-            (text_right - text_left).max(10.0),
+            (text_right - page_left).max(10.0),
         );
         ui.painter().text(
-            pos2(text_left, cy),
+            pos2(page_left, cy),
             Align2::LEFT_CENTER,
             text,
             font,
             pal.muted,
         );
     }
-
-    draw_captions(app, ui, rect.right(), rect.top(), rect.height(), pal);
 }

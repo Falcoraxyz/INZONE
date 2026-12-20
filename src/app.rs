@@ -949,6 +949,8 @@ pub struct App {
     pub store: Store,
     pub prefs: Prefs,
     pub pal: Palette,
+    /// The ZONE mark, when the embedded artwork decoded.
+    pub logo: Option<egui::TextureHandle>,
     pub last_theme_key: (ThemePref, bool),
 
     pub spaces: Vec<Space>,
@@ -1112,6 +1114,21 @@ impl App {
         theme::apply_style(&repaint, &pal);
         let last_theme_key = (prefs.theme, dark);
 
+        // The real ZONE mark, embedded: the vector icon only approximates it.
+        let logo = image::load_from_memory(include_bytes!(
+            "../Icon/ZONE-icon-pack/00-master/zone-symbol-transparent-1024.png"
+        ))
+        .ok()
+        .map(|img| {
+            let img = img.to_rgba8();
+            let (w, h) = img.dimensions();
+            let color = egui::ColorImage::from_rgba_unmultiplied(
+                [w as usize, h as usize],
+                img.as_raw(),
+            );
+            repaint.load_texture("inzone-logo", color, egui::TextureOptions::LINEAR)
+        });
+
         let web_context = WebContext::new(Some(store.webview_dir.clone()));
         let bus = Rc::new(RefCell::new(Bus::default()));
 
@@ -1263,6 +1280,7 @@ impl App {
             store,
             prefs,
             pal,
+            logo,
             last_theme_key,
             spaces,
             active_space,
@@ -2710,6 +2728,23 @@ impl App {
                 self.toast = None;
                 return;
             }
+        }
+
+        // Tab folds the column, except where it is needed for moving between
+        // fields: an open address drawer, a panel, an inline rename.
+        let tab_free = !self.field.open
+            && !self.field.tab_switch
+            && self.panel == Panel::None
+            && self.renaming_space.is_none()
+            && self.renaming_group.is_none()
+            && self.editing_bookmark.is_none()
+            && self.renaming_folder.is_none()
+            && !self.find.open
+            && !self.hide.active;
+        if tab_free && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Tab)) {
+            let visible = self.prefs.sidebar_visible;
+            self.set_sidebar_visible(!visible, ctx);
+            return;
         }
 
         // Whatever the keymap says, richest combinations first so a shifted

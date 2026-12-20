@@ -4,7 +4,7 @@
 
 use eframe::egui::{
     self, Color32, CornerRadius, CursorIcon, Pos2, Rect, Response, Sense, Shape, Stroke,
-    StrokeKind, Ui, pos2,
+    StrokeKind, Ui, pos2, vec2,
 };
 use egui::epaint::PathShape;
 
@@ -423,6 +423,28 @@ pub fn hit_button(
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
     response
+}
+
+/// The app's own mark: the real ZONE artwork when it loaded, the vector
+/// approximation otherwise. The texture is white, so the tint gives its
+/// colour for the theme.
+pub fn draw_app_logo(
+    painter: &egui::Painter,
+    center: Pos2,
+    size: f32,
+    logo: Option<&egui::TextureHandle>,
+    color: Color32,
+) {
+    if let Some(tex) = logo {
+        painter.image(
+            tex.id(),
+            Rect::from_center_size(center, vec2(size, size)),
+            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+            color,
+        );
+    } else {
+        draw_icon(painter, center, size, Icon::Inzone, color);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
