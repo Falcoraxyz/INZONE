@@ -1,0 +1,41 @@
+[package]
+name = "inzone"
+version = "0.1.0"
+edition = "2024"
+description = "INZONE: a small, fast, quiet web browser for Windows, in Rust."
+license = "MIT"
+
+[[bin]]
+name = "inzone"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.38.1", default-features = false, features = ["wgpu", "default_fonts", "accesskit", "links"] }
+wry = { version = "0.58.2", default-features = false, features = ["devtools"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+url = "2"
+arboard = "3.7"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+winit = "0.30.13"
+image = { version = "0.25", default-features = false, features = ["png"] }
+rfd = "0.15"
+webview2-com = "0.39"
+windows-core = "0.62"
+ureq = { version = "3", default-features = false, features = ["native-tls"] }
+sha2 = "0.11"
+rsa = { version = "0.9", features = ["sha2"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+opt-level = 2
+lto = "thin"
+codegen-units = 4
+strip = true
+
+[profile.dev]
+opt-level = 0
+debug = 1

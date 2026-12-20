@@ -1,0 +1,83 @@
+import SwiftUI
+
+// Over the page of a split under the pointer, with Settings › Keyboard &
+// Mouse › Controls over a page in Split View on: a small capsule at its top
+// with what was only in the divider's right-click menu and the Tabs menu.
+// Move the page left or right, take it out of the split as a tab of its own,
+// or close it; the others stay together. Each button does what its menu item
+// does, so the two never disagree.
+
+/// The capsule itself, over the top of one page of a split.
+struct SplitPaneControls: View {
+    @ObservedObject var browser: Browser
+    let tab: Tab
+    /// Where the page stands in its split, from the left, of `count`.
+    let index: Int
+    let count: Int
+
+    var body: some View {
+        HStack(spacing: 2) {
+            Door(icon: "chevron.left", help: "Move Left") { browser.moveInSplit(tab, by: -1) }
+                .disabled(index == 0)
+                .opacity(index == 0 ? 0.35 : 1)
+            Door(icon: "chevron.right", help: "Move Right") { browser.moveInSplit(tab, by: 1) }
+                .disabled(index == count - 1)
+                .opacity(index == count - 1 ? 0.35 : 1)
+            // Remove from Split View in the tab's menu; of a pair, the same
+            // as Separate Split Tabs.
+            Door(icon: "rectangle.portrait.and.arrow.right", help: "Remove from Split View") { browser.leaveSplit(tab) }
+            // As the row's cross: a grouped page is put away rather than closed.
+            Door(icon: "xmark", help: "Close Tab") { browser.close(tab) }
+        }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 2)
+        .background(Capsule(style: .continuous).fill(.regularMaterial))
+        .overlay(Capsule(style: .continuous).strokeBorder(Palette.hairline, lineWidth: 1))
+        .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
+    }
+}
+
+/// With Settings › A toolbar on each page in Split View on and the address
+/// above the page, each page of the split on screen has a row of its own,
+/// as in Arc: its back, forward and reload, its address and a button to
+/// close it. The one row above the pages gives way to them (ContentView).
+struct PaneToolbar: View {
+    @ObservedObject var browser: Browser
+    let tab: Tab
+    /// Each page's own corners, for the row's top two.
+    var corner: CGFloat = 0
+
+    /// The room the stage leaves above each page (PaneStage.paneHead).
+    static let height: CGFloat = 40
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if browser.prefs.helmDoors > 0 { Helm(browser: browser, tab: tab) }
+            AddressLine(browser: browser, height: 28, cardAtEnd: true, tab: tab)
+                // Its suggestions hang over the page below.
+                .zIndex(1)
+            Door(icon: "xmark", help: "Close Tab") { browser.close(tab) }
+        }
+        .padding(.horizontal, 8)
+        .frame(height: PaneToolbar.height)
+        // With Show only the site, the page's own colour, over the ground
+        // and the hairline under it.
+        .modifier(PageTint(tab: browser.prefs.siteOnlyAddress ? tab : nil, corner: corner))
+        .background(alignment: .bottom) {
+            ZStack(alignment: .bottom) {
+                UnevenRoundedRectangle(topLeadingRadius: corner, topTrailingRadius: corner, style: .continuous)
+                    .fill(Palette.ground)
+                Rectangle().fill(Palette.hairline).frame(height: 1)
+            }
+        }
+        .environment(\.greys, .white)
+    }
+}
+
+extension Browser {
+    /// Each page of the split on screen has its own toolbar (PaneToolbar),
+    /// in place of the one row above the page.
+    var paneToolbarsShown: Bool {
+        prefs.paneToolbars && prefs.toolbar && activeSplit != nil && pageAhead == nil
+    }
+}

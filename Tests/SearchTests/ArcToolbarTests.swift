@@ -1,0 +1,109 @@
+import AppKit
+import WebKit
+import XCTest
+@testable import Search
+
+/// View › Show Toolbar, Show only the site, and a toolbar on each page in
+/// Split View: all off until chosen, and Show Toolbar is the address above
+/// the page, on and off.
+@MainActor
+final class ArcToolbarTests: XCTestCase {
+    override class func setUp() {
+        TestWorld.enter()
+        super.setUp()
+    }
+
+    func testOffByDefaultAndShowToolbarToggles() throws {
+        let keys = ["address.siteOnly", "address.paneToolbars", "address.shown", "address.place", "sidebar"]
+        let saved = keys.map { Store.settings.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, saved) { Store.settings.set(value, forKey: key) } }
+        for key in keys { Store.settings.removeObject(forKey: key) }
+
+        let prefs = Preferences()
+        XCTAssertFalse(prefs.siteOnlyAddress)
+        XCTAssertFalse(prefs.paneToolbars)
+
+        prefs.sidebar = true
+        prefs.addressLine = false
+        prefs.addressPlace = .side
+        prefs.toggleToolbar()
+        XCTAssertTrue(prefs.toolbar)
+        XCTAssertEqual(prefs.addressPlace, .page)
+        prefs.toggleToolbar()
+        XCTAssertFalse(prefs.toolbar)
+        XCTAssertFalse(prefs.addressLine)
+        XCTAssertNotNil(Command.named("view.toolbar"))
+
+        prefs.siteOnlyAddress = true
+        prefs.paneToolbars = true
+        let again = Preferences()
+        XCTAssertTrue(again.siteOnlyAddress)
+        XCTAssertTrue(again.paneToolbars)
+
+        let pane = try XCTUnwrap(SettingsIndex.item("address.paneToolbars"))
+        prefs.splitView = true
+        XCTAssertFalse(SettingsIndex.applies(pane, prefs))
+        prefs.toggleToolbar()
+        XCTAssertTrue(SettingsIndex.applies(pane, prefs))
+        XCTAssertEqual(pane.within, "address.shown")
+
+        // Tabs across the top: no page-top address, so Show Toolbar leaves things be.
+        prefs.addressLine = false
+        prefs.sidebar = false
+        prefs.toggleToolbar()
+        XCTAssertFalse(prefs.addressLine)
+        XCTAssertFalse(prefs.toolbar)
+    }
+
+    func testBackgroundPageGetsItsHeaderColourWhenAttached() async throws {
+        _ = NSApplication.shared
+        let prefs = Shared.prefs
+        let old = (prefs.sidebar, prefs.addressLine, prefs.addressPlace, prefs.siteOnlyAddress)
+        defer { (prefs.sidebar, prefs.addressLine, prefs.addressPlace, prefs.siteOnlyAddress) = old }
+        prefs.sidebar = true
+        prefs.addressLine = true
+        prefs.addressPlace = .page
+        prefs.siteOnlyAddress = true
+        let server = try LocalPageServer(["/": .init(type: "text/html", body: """
+            <!doctype html><style>body{margin:0;background:white}header{height:60px;background:black}</style>
+            <header></header>
+            """)])
+        defer { server.stop() }
+        let browser = Browser(record: WindowRecord())
+        defer { browser.closeAll() }
+        let tab = try XCTUnwrap(browser.active)
+        let web = tab.web
+        tab.go(to: server.url("/"))
+        for _ in 0..<250 {
+            if tab.painted && !web.isLoading && web.url == server.url("/") { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertTrue(tab.painted)
+        XCTAssertNil(web.window)
+        XCTAssertNil(tab.pageColor, "No provisional white tint while the header cannot be sampled")
+
+        let window = PageRoom.shared.made()
+        window.contentView?.addSubview(web)
+        defer { web.removeFromSuperview() }
+        for _ in 0..<200 {
+            if let color = tab.pageColor, PageTint.dark(color) { return }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTFail("The toolbar should pick up the black header without another navigation")
+    }
+
+    func testPageTintInkFollowsTheColour() {
+        XCTAssertTrue(PageTint.dark(NSColor(srgbRed: 0.05, green: 0.07, blue: 0.09, alpha: 1)))
+        XCTAssertFalse(PageTint.dark(.white))
+    }
+
+    func testTheCommonColourIgnoresALogo() throws {
+        let image = NSImage(size: NSSize(width: 40, height: 2), flipped: false) { rect in
+            NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 1).setFill(); rect.fill()
+            NSColor.white.setFill(); NSRect(x: 0, y: 0, width: 6, height: 2).fill()
+            return true
+        }
+        let color = try XCTUnwrap(Tab.commonColor(in: image)?.usingColorSpace(.sRGB))
+        XCTAssertLessThan(color.redComponent + color.greenComponent + color.blueComponent, 0.05)
+    }
+}
