@@ -726,6 +726,7 @@ mod tests {
                 name: "docs".into(),
                 color: 2,
                 collapsed: true,
+                parent: 0,
             }],
             windows: vec![SessionWindow {
                 id: 2,

@@ -217,6 +217,7 @@ const INDONESIAN: &[(&str, &str)] = &[
     ("Rename group", "Ganti nama grup"),
     ("Change colour", "Ganti warna"),
     ("Ungroup tabs", "Lepas grup tab"),
+    ("Move out of group", "Pindah ke level atas"),
     ("Open in new window", "Buka di jendela baru"),
     ("History", "Riwayat"),
     ("Downloads", "Unduhan"),

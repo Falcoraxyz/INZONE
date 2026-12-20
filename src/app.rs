@@ -478,6 +478,8 @@ pub struct Group {
     /// Index into the palette's group colours.
     pub color: usize,
     pub collapsed: bool,
+    /// The group it sits inside, if any.
+    pub parent: Option<u64>,
 }
 
 /// A bookmark being edited in the panel: what it is now, and the tags as
@@ -521,6 +523,7 @@ pub enum CtxAct {
     RenameGroup,
     GroupColor,
     Ungroup,
+    MoveOutGroup,
     NewWindow,
 }
 
@@ -531,6 +534,7 @@ pub fn context_rows(
     pinned: bool,
     space_count: usize,
     grouped: bool,
+    nested: bool,
 ) -> Vec<(CtxAct, &'static str, &'static str)> {
     match target {
         MenuTarget::Tab(_) => {
@@ -569,12 +573,18 @@ pub fn context_rows(
             }
             rows
         }
-        MenuTarget::Group(_) => vec![
-            (CtxAct::ToggleGroup, crate::i18n::tr("Collapse or expand"), ""),
-            (CtxAct::RenameGroup, crate::i18n::tr("Rename group"), ""),
-            (CtxAct::GroupColor, crate::i18n::tr("Change colour"), ""),
-            (CtxAct::Ungroup, crate::i18n::tr("Ungroup tabs"), ""),
-        ],
+        MenuTarget::Group(_) => {
+            let mut rows = vec![
+                (CtxAct::ToggleGroup, crate::i18n::tr("Collapse or expand"), ""),
+                (CtxAct::RenameGroup, crate::i18n::tr("Rename group"), ""),
+                (CtxAct::GroupColor, crate::i18n::tr("Change colour"), ""),
+                (CtxAct::Ungroup, crate::i18n::tr("Ungroup tabs"), ""),
+            ];
+            if nested {
+                rows.push((CtxAct::MoveOutGroup, crate::i18n::tr("Move out of group"), ""));
+            }
+            rows
+        }
     }
 }
 
@@ -790,6 +800,7 @@ pub struct WindowState {
     pub context_menu: Option<ContextMenu>,
     pub drag_space: Option<u64>,
     pub drag_tab: Option<u64>,
+    pub drag_group: Option<u64>,
     pub bookmark_folder: Option<u64>,
     pub editing_bookmark: Option<BookmarkEdit>,
     pub renaming_folder: Option<(u64, String)>,
@@ -829,6 +840,7 @@ impl Default for WindowState {
             context_menu: None,
             drag_space: None,
             drag_tab: None,
+            drag_group: None,
             bookmark_folder: None,
             editing_bookmark: None,
             renaming_folder: None,
@@ -872,6 +884,7 @@ impl WindowState {
             context_menu: app.context_menu.take(),
             drag_space: app.drag_space.take(),
             drag_tab: app.drag_tab.take(),
+            drag_group: app.drag_group.take(),
             bookmark_folder: app.bookmark_folder.take(),
             editing_bookmark: app.editing_bookmark.take(),
             renaming_folder: app.renaming_folder.take(),
@@ -911,6 +924,7 @@ impl WindowState {
         app.context_menu = self.context_menu;
         app.drag_space = self.drag_space;
         app.drag_tab = self.drag_tab;
+        app.drag_group = self.drag_group;
         app.bookmark_folder = self.bookmark_folder;
         app.editing_bookmark = self.editing_bookmark;
         app.renaming_folder = self.renaming_folder;
@@ -1000,6 +1014,7 @@ pub struct App {
     pub closed: Vec<ClosedTab>,
     pub scroll_active_into_view: bool,
     pub drag_tab: Option<u64>,
+    pub drag_group: Option<u64>,
     pub tab_row_centers: Vec<(u64, f32)>,
 
     /// Adblock-style rules from the Filters folder (see filters.rs).
@@ -1184,6 +1199,16 @@ impl App {
                 },
                 color: g.color,
                 collapsed: g.collapsed,
+                parent: if g.parent != 0
+                    && session
+                        .groups
+                        .iter()
+                        .any(|x| x.id == g.parent && x.space == g.space)
+                {
+                    Some(g.parent)
+                } else {
+                    None
+                },
             })
             .collect();
         groups.sort_by_key(|g| g.id);
@@ -1348,6 +1373,7 @@ impl App {
             closed,
             scroll_active_into_view: false,
             drag_tab: None,
+            drag_group: None,
             tab_row_centers: Vec::new(),
             filters,
             bookmarks,
@@ -4908,6 +4934,7 @@ impl App {
                     name: g.name.clone(),
                     color: g.color,
                     collapsed: g.collapsed,
+                    parent: g.parent.unwrap_or(0),
                 })
                 .collect(),
             windows,
@@ -5163,6 +5190,167 @@ fn group_insert_target(group_of: &[Option<u64>], from: usize, group: u64) -> Opt
         return None;
     }
     Some(if from < last { last } else { last + 1 })
+}
+
+/// One line of the column's tab list: a group's header or a tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SideLine {
+    Group { id: u64, depth: usize },
+    Tab { id: u64, depth: usize },
+}
+
+/// The column's lines for one workspace: ungrouped tabs and groups, groups
+/// nested inside groups, each in the order its first tab appears. A folded
+/// group leaves its tabs and child groups out. Bad data (a missing parent, a
+/// loop) is treated as top level instead of hanging.
+pub fn side_lines(
+    tabs: &[(u64, Option<u64>, bool)],
+    groups: &[(u64, Option<u64>, bool)],
+) -> Vec<SideLine> {
+    let known = |g: u64| groups.iter().any(|(id, _, _)| *id == g);
+    let parent_of = |g: u64| {
+        groups
+            .iter()
+            .find(|(id, _, _)| *id == g)
+            .and_then(|(_, p, _)| *p)
+            .filter(|p| known(*p) && *p != g)
+    };
+    let root_of = |mut g: u64| {
+        let mut seen = vec![g];
+        loop {
+            match parent_of(g) {
+                Some(p) if !seen.contains(&p) => {
+                    seen.push(p);
+                    g = p;
+                }
+                _ => return g,
+            }
+        }
+    };
+    // Is `group` inside `ancestor` (or the same)?
+    let inside = |mut group: u64, ancestor: u64| {
+        let mut seen = Vec::new();
+        loop {
+            if group == ancestor {
+                return true;
+            }
+            if seen.contains(&group) {
+                return false;
+            }
+            seen.push(group);
+            match parent_of(group) {
+                Some(p) => group = p,
+                None => return false,
+            }
+        }
+    };
+    let first_pos = |g: u64| {
+        tabs.iter()
+            .position(|(_, grp, pinned)| {
+                !*pinned && grp.map(|x| inside(x, g)).unwrap_or(false)
+            })
+            .unwrap_or(usize::MAX)
+    };
+
+    fn emit(
+        g: u64,
+        depth: usize,
+        tabs: &[(u64, Option<u64>, bool)],
+        groups: &[(u64, Option<u64>, bool)],
+        out: &mut Vec<SideLine>,
+    ) {
+        // A loop in the data must not loop here.
+        if out
+            .iter()
+            .any(|l| matches!(l, SideLine::Group { id, .. } if *id == g))
+        {
+            return;
+        }
+        let collapsed = groups
+            .iter()
+            .find(|(id, _, _)| *id == g)
+            .map(|(_, _, c)| *c)
+            .unwrap_or(false);
+        out.push(SideLine::Group { id: g, depth });
+        if collapsed {
+            return;
+        }
+        let mut items: Vec<(usize, SideLine)> = Vec::new();
+        for (pos, (id, group, pinned)) in tabs.iter().enumerate() {
+            if !*pinned && *group == Some(g) {
+                items.push((pos, SideLine::Tab { id: *id, depth: depth + 1 }));
+            }
+        }
+        for (child, parent, _) in groups {
+            if *parent != Some(g) {
+                continue;
+            }
+            let pos = tabs
+                .iter()
+                .position(|(_, grp, pinned)| {
+                    !*pinned && grp.map(|x| {
+                        let mut seen = Vec::new();
+                        let mut cur = x;
+                        loop {
+                            if cur == *child { break true; }
+                            if seen.contains(&cur) { break false; }
+                            seen.push(cur);
+                            match groups.iter().find(|(id, _, _)| *id == cur).and_then(|(_, p, _)| *p) {
+                                Some(p) => cur = p,
+                                None => break false,
+                            }
+                        }
+                    }).unwrap_or(false)
+                })
+                .unwrap_or(usize::MAX);
+            if pos != usize::MAX {
+                items.push((pos, SideLine::Group { id: *child, depth: depth + 1 }));
+            }
+        }
+        items.sort_by_key(|(pos, _)| *pos);
+        for (_, line) in items {
+            match line {
+                SideLine::Group { id, depth } => emit(id, depth, tabs, groups, out),
+                other => out.push(other),
+            }
+        }
+    }
+
+    let mut out = Vec::new();
+    let mut roots: Vec<u64> = Vec::new();
+    for (_, group, _) in tabs {
+        if let Some(g) = group.filter(|g| known(*g)) {
+            let root = root_of(g);
+            if !roots.contains(&root) {
+                roots.push(root);
+            }
+        }
+    }
+    // Interleave top-level groups with ungrouped tabs by first position.
+    let mut top: Vec<(usize, Option<u64>, Option<u64>)> = Vec::new(); // (pos, group, tab)
+    for (pos, (id, group, pinned)) in tabs.iter().enumerate() {
+        if *pinned {
+            continue;
+        }
+        match group.filter(|g| known(*g)) {
+            Some(g) => {
+                let root = root_of(g);
+                if !top.iter().any(|(_, grp, _)| *grp == Some(root)) {
+                    top.push((first_pos(root), Some(root), None));
+                }
+            }
+            None => top.push((pos, None, Some(*id))),
+        }
+    }
+    top.sort_by_key(|(pos, _, _)| *pos);
+    for (_, group, tab) in top {
+        if let Some(g) = group {
+            emit(g, 0, tabs, groups, &mut out);
+        } else if let Some(id) = tab {
+            out.push(SideLine::Tab { id, depth: 0 });
+        }
+    }
+    out
 }
 
 /// The workspace row under the pointer, if any.
@@ -5938,6 +6126,7 @@ impl App {
             name: format!("group {id}"),
             color: (id as usize).saturating_sub(1) % 6,
             collapsed: false,
+            parent: None,
         });
         self.set_tab_group(tab_id, Some(id));
     }
@@ -5968,6 +6157,61 @@ impl App {
         self.session_dirty = true;
     }
 
+    /// Whether `group` is `ancestor` or sits inside it.
+    pub fn group_in_subtree(&self, mut group: u64, ancestor: u64) -> bool {
+        let mut seen = Vec::new();
+        loop {
+            if group == ancestor {
+                return true;
+            }
+            if seen.contains(&group) {
+                return false;
+            }
+            seen.push(group);
+            match self
+                .groups
+                .iter()
+                .find(|g| g.id == group)
+                .and_then(|g| g.parent)
+            {
+                Some(p) => group = p,
+                None => return false,
+            }
+        }
+    }
+
+    /// How many tabs a group holds, its child groups included.
+    pub fn group_tab_count(&self, id: u64) -> usize {
+        self.tabs
+            .iter()
+            .filter(|t| t.group.map(|g| self.group_in_subtree(g, id)).unwrap_or(false))
+            .count()
+    }
+
+    /// Put a group inside another (or back at the top). A loop is refused.
+    pub fn set_group_parent(&mut self, child: u64, parent: Option<u64>) {
+        let Some(g) = self.groups.iter().find(|g| g.id == child) else {
+            return;
+        };
+        let space = g.space;
+        if let Some(p) = parent {
+            if p == child || self.group_in_subtree(p, child) {
+                return;
+            }
+            if self.groups.iter().find(|g| g.id == p).map(|g| g.space) != Some(space) {
+                return;
+            }
+        }
+        if let Some(g) = self.groups.iter_mut().find(|g| g.id == child) {
+            if g.parent == parent {
+                return;
+            }
+            g.parent = parent;
+        }
+        self.session_dirty = true;
+        self.tab_row_centers.clear();
+    }
+
     /// Drop groups that lost their workspace or their last tab, and clear
     /// tab references to them.
     pub fn prune_groups(&mut self) {
@@ -5980,6 +6224,26 @@ impl App {
             if let Some(gid) = t.group {
                 if !valid.contains(&gid) {
                     t.group = None;
+                }
+            }
+        }
+        // A parent that is gone, or a loop in the file, leaves the group at
+        // the top level.
+        for i in 0..self.groups.len() {
+            if let Some(p) = self.groups[i].parent {
+                if !valid.contains(&p) {
+                    self.groups[i].parent = None;
+                    continue;
+                }
+                let mut seen = vec![self.groups[i].id];
+                let mut cur = Some(p);
+                while let Some(c) = cur {
+                    if seen.contains(&c) {
+                        self.groups[i].parent = None;
+                        break;
+                    }
+                    seen.push(c);
+                    cur = self.groups.iter().find(|g| g.id == c).and_then(|g| g.parent);
                 }
             }
         }
@@ -6534,7 +6798,7 @@ mod tests {
 
     #[test]
     fn context_menus_offer_what_the_target_can_do() {
-        let tab_rows = context_rows(MenuTarget::Tab(3), false, 1, false);
+        let tab_rows = context_rows(MenuTarget::Tab(3), false, 1, false, false);
         let acts: Vec<CtxAct> = tab_rows.iter().map(|(a, _, _)| *a).collect();
         assert_eq!(
             acts,
@@ -6549,21 +6813,21 @@ mod tests {
         );
         assert_eq!(tab_rows[2].1, "Pin tab");
         // With a second workspace, moving becomes an option.
-        let with_spaces = context_rows(MenuTarget::Tab(3), true, 2, false);
+        let with_spaces = context_rows(MenuTarget::Tab(3), true, 2, false, false);
         assert!(with_spaces.iter().any(|(a, _, _)| *a == CtxAct::MoveSpace));
         assert_eq!(with_spaces[2].1, "Unpin tab");
         // A grouped tab is offered the way out instead.
-        let grouped = context_rows(MenuTarget::Tab(3), false, 1, true);
+        let grouped = context_rows(MenuTarget::Tab(3), false, 1, true, false);
         assert!(grouped.iter().any(|(a, _, _)| *a == CtxAct::RemoveGroup));
         assert!(!grouped.iter().any(|(a, _, _)| *a == CtxAct::NewGroup));
 
-        let space_rows = context_rows(MenuTarget::Space(1), false, 1, false);
+        let space_rows = context_rows(MenuTarget::Space(1), false, 1, false, false);
         let acts: Vec<CtxAct> = space_rows.iter().map(|(a, _, _)| *a).collect();
         assert_eq!(acts, vec![CtxAct::NewSpace, CtxAct::RenameSpace]);
-        let with_more = context_rows(MenuTarget::Space(1), false, 3, false);
+        let with_more = context_rows(MenuTarget::Space(1), false, 3, false, false);
         assert!(with_more.iter().any(|(a, _, _)| *a == CtxAct::CloseSpace));
 
-        let group_rows = context_rows(MenuTarget::Group(1), false, 1, false);
+        let group_rows = context_rows(MenuTarget::Group(1), false, 1, false, false);
         let acts: Vec<CtxAct> = group_rows.iter().map(|(a, _, _)| *a).collect();
         assert_eq!(
             acts,
@@ -6574,6 +6838,42 @@ mod tests {
                 CtxAct::Ungroup
             ]
         );
+        // A nested group can come back out.
+        let nested = context_rows(MenuTarget::Group(1), false, 1, false, true);
+        assert!(nested.iter().any(|(a, _, _)| *a == CtxAct::MoveOutGroup));
+    }
+
+    #[test]
+    fn groups_nest_in_the_column() {
+        // Tab 1 in group 10, tab 2 in group 11 inside 10, tab 4 in 10, tab 3 loose.
+        let tabs = vec![
+            (1u64, Some(10u64), false),
+            (2, Some(11), false),
+            (4, Some(10), false),
+            (3, None, false),
+        ];
+        let groups = vec![(10u64, None, false), (11, Some(10), false)];
+        assert_eq!(
+            side_lines(&tabs, &groups),
+            vec![
+                SideLine::Group { id: 10, depth: 0 },
+                SideLine::Tab { id: 1, depth: 1 },
+                SideLine::Group { id: 11, depth: 1 },
+                SideLine::Tab { id: 2, depth: 2 },
+                SideLine::Tab { id: 4, depth: 1 },
+                SideLine::Tab { id: 3, depth: 0 },
+            ]
+        );
+        // Folding the outer group takes the child with it.
+        let folded = vec![(10u64, None, true), (11, Some(10), false)];
+        assert_eq!(
+            side_lines(&tabs, &folded),
+            vec![SideLine::Group { id: 10, depth: 0 }, SideLine::Tab { id: 3, depth: 0 }]
+        );
+        // A loop in bad data ends somewhere instead of hanging.
+        let looped = vec![(10u64, Some(11), false), (11, Some(10), false)];
+        let lines = side_lines(&[(1, Some(10), false)], &looped);
+        assert!(!lines.is_empty());
     }
 
     #[test]
@@ -6584,6 +6884,7 @@ mod tests {
             name: "docs".into(),
             color: 0,
             collapsed: false,
+            parent: None,
         }];
         assert!(apply_group_name(&mut groups, 3, "  rust notes "));
         assert_eq!(groups[0].name, "rust notes");

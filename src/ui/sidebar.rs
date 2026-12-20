@@ -39,6 +39,8 @@ struct RowInfo {
     /// The group's colour, when the tab is in one: the row is indented and
     /// carries a small bar in that colour.
     group_color: Option<Color32>,
+    /// How deep it sits: 0 outside a group, 1 in one, more in a nested one.
+    depth: usize,
 }
 
 #[derive(Clone)]
@@ -48,6 +50,7 @@ struct GroupRow {
     color: usize,
     collapsed: bool,
     count: usize,
+    depth: usize,
 }
 
 /// One line of the tab list: a group's header or a tab.
@@ -477,57 +480,71 @@ pub fn draw(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
         pos2(rect.right() - 2.0, bottom_bar_top - activity_h - 4.0),
     );
     // Groups are headers in the same list; their tabs follow, indented, and
-    // a collapsed group keeps its tabs out of the column.
-    let mut rows: Vec<SideRow> = Vec::new();
-    let mut seen_groups: Vec<u64> = Vec::new();
-    for (n, i) in app
+    // a collapsed group keeps its tabs and child groups out of the column.
+    let tabs_in: Vec<usize> = app
         .tabs_in_space(app.active_space)
         .into_iter()
         .filter(|&i| !app.tabs[i].pinned)
+        .collect();
+    let number_of: std::collections::HashMap<u64, usize> = tabs_in
+        .iter()
         .enumerate()
-    {
-        let t = &app.tabs[i];
-        let group = t
-            .group
-            .and_then(|gid| app.groups.iter().find(|g| g.id == gid && g.space == app.active_space));
-        if let Some(g) = group {
-            if !seen_groups.contains(&g.id) {
-                seen_groups.push(g.id);
-                let count = app
-                    .tabs
-                    .iter()
-                    .filter(|t| t.group == Some(g.id) && !t.pinned)
-                    .count();
-                rows.push(SideRow::Group(GroupRow {
-                    id: g.id,
-                    name: g.name.clone(),
-                    color: g.color,
-                    collapsed: g.collapsed,
-                    count,
+        .map(|(n, &i)| (app.tabs[i].id, n + 1))
+        .collect();
+    let tab_specs: Vec<(u64, Option<u64>, bool)> = tabs_in
+        .iter()
+        .map(|&i| (app.tabs[i].id, app.tabs[i].group, app.tabs[i].pinned))
+        .collect();
+    let group_specs: Vec<(u64, Option<u64>, bool)> = app
+        .groups
+        .iter()
+        .filter(|g| g.space == app.active_space)
+        .map(|g| (g.id, g.parent, g.collapsed))
+        .collect();
+    let mut rows: Vec<SideRow> = Vec::new();
+    for line in crate::app::side_lines(&tab_specs, &group_specs) {
+        match line {
+            crate::app::SideLine::Group { id, depth } => {
+                if let Some(g) = app.groups.iter().find(|g| g.id == id) {
+                    rows.push(SideRow::Group(GroupRow {
+                        id,
+                        name: g.name.clone(),
+                        color: g.color,
+                        collapsed: g.collapsed,
+                        count: app.group_tab_count(id),
+                        depth,
+                    }));
+                }
+            }
+            crate::app::SideLine::Tab { id, depth } => {
+                let Some(i) = app.tab_index_by_id(id) else {
+                    continue;
+                };
+                let t = &app.tabs[i];
+                let group = t
+                    .group
+                    .and_then(|gid| app.groups.iter().find(|g| g.id == gid));
+                rows.push(SideRow::Tab(RowInfo {
+                    id: t.id,
+                    number: number_of.get(&id).copied().unwrap_or(0),
+                    title: if t.is_blank() {
+                        i18n::tr("New Tab").to_string()
+                    } else if t.title().trim().is_empty() {
+                        logic::title_from_url(t.url())
+                    } else {
+                        t.title().to_string()
+                    },
+                    private: t.private,
+                    // A tab whose page has never been made has nothing to spin for.
+                    loading: t.focused().loading && t.webview().is_some(),
+                    pane_count: t.panes.len(),
+                    playing_audio: t.focused().playing_audio,
+                    muted: t.focused().muted,
+                    group_color: group.map(|g| group_color(pal, g.color)),
+                    depth,
                 }));
             }
-            if g.collapsed {
-                continue;
-            }
         }
-        rows.push(SideRow::Tab(RowInfo {
-            id: t.id,
-            number: n + 1,
-            title: if t.is_blank() {
-                i18n::tr("New Tab").to_string()
-            } else if t.title().trim().is_empty() {
-                logic::title_from_url(t.url())
-            } else {
-                t.title().to_string()
-            },
-            private: t.private,
-            // A tab whose page has never been made has nothing to spin for.
-            loading: t.focused().loading && t.webview().is_some(),
-            pane_count: t.panes.len(),
-            playing_audio: t.focused().playing_audio,
-            muted: t.focused().muted,
-            group_color: group.map(|g| group_color(pal, g.color)),
-        }));
     }
     let active_id = app.tabs[app.active].id;
     app.tab_row_centers.clear();
@@ -616,6 +633,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
 
     // Drop a dragged tab wherever it was released.
     drop_dragged_tab(app, ui);
+    drop_dragged_group(app, ui);
 
     // ---- Toast, just above the bottom icons. ----
     draw_toast(app, ui, rect, bottom_bar_top, pal);
@@ -660,7 +678,16 @@ fn draw_context_menu(app: &mut App, ui: &mut Ui, side: Rect, pal: &Palette) {
             .unwrap_or(false),
         _ => false,
     };
-    let rows = context_rows(menu.target, pinned, app.spaces.len(), grouped);
+    let nested = match menu.target {
+        MenuTarget::Group(id) => app
+            .groups
+            .iter()
+            .find(|g| g.id == id)
+            .map(|g| g.parent.is_some())
+            .unwrap_or(false),
+        _ => false,
+    };
+    let rows = context_rows(menu.target, pinned, app.spaces.len(), grouped, nested);
     let row_h = 27.0;
     let w = 196.0;
     let h = rows.len() as f32 * row_h + 12.0;
@@ -810,10 +837,36 @@ fn run_ctx_action(app: &mut App, act: CtxAct, target: MenuTarget, ctx: &egui::Co
                 app.ungroup(id);
             }
         }
+        CtxAct::MoveOutGroup => {
+            if let Some(id) = group_id {
+                app.set_group_parent(id, None);
+            }
+        }
         CtxAct::NewWindow => {
             if let Some(i) = tab_idx {
                 app.open_window_for_tab(i);
             }
+        }
+    }
+}
+
+fn drop_dragged_group(app: &mut App, ui: &Ui) {
+    let Some(drag_id) = app.drag_group else {
+        return;
+    };
+    let released = ui.input(|i| i.pointer.any_released() || !i.pointer.primary_down());
+    if !released {
+        return;
+    }
+    app.drag_group = None;
+    let Some(pointer) = ui.ctx().pointer_interact_pos() else {
+        return;
+    };
+    // Let go on another group's header: it goes inside.
+    let rows = app.group_row_rects.clone();
+    if let Some(target) = crate::app::space_drop_target(&rows, pointer) {
+        if target != drag_id {
+            app.set_group_parent(drag_id, Some(target));
         }
     }
 }
@@ -1023,6 +1076,10 @@ fn draw_group_row(
             });
         }
     }
+    // Dragging a header nests it in the group it is let go on.
+    if response.drag_started() {
+        app.drag_group = Some(g.id);
+    }
     // A click folds or unfolds; a double click renames instead.
     if app.renaming_group.as_ref().map(|(id, _)| *id) != Some(g.id) {
         if response.double_clicked() {
@@ -1037,7 +1094,8 @@ fn draw_group_row(
     }
 
     let cy = row.center().y;
-    let chevron_x = row.left() + 15.0;
+    let shift = g.depth as f32 * 10.0;
+    let chevron_x = row.left() + 15.0 + shift;
     let pts = if g.collapsed {
         vec![
             pos2(chevron_x - 2.5, cy - 4.0),
@@ -1055,9 +1113,9 @@ fn draw_group_row(
         .add(egui::Shape::convex_polygon(pts, pal.muted, Stroke::NONE));
     let tint = group_color(pal, g.color);
     ui.painter()
-        .circle_filled(pos2(row.left() + 27.0, cy), 3.0, tint);
+        .circle_filled(pos2(row.left() + 27.0 + shift, cy), 3.0, tint);
 
-    let name_left = row.left() + 34.0;
+    let name_left = row.left() + 34.0 + shift;
     let count_right = row.right() - 12.0;
     let mut commit = false;
     {
@@ -1163,8 +1221,9 @@ fn draw_tab_row(
         }
     }
 
-    // A grouped tab is indented and wears its group's colour.
-    let indent = if info.group_color.is_some() { 10.0 } else { 0.0 };
+    // A grouped tab is indented by its group's depth and wears the group's
+    // colour.
+    let indent = info.depth as f32 * 10.0;
     if let Some(tint) = info.group_color {
         let bar = Rect::from_min_size(
             pos2(row.left() + 7.0, row.center().y - 6.0),
