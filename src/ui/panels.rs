@@ -1196,6 +1196,7 @@ fn draw_downloads(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
     let mut show_path: Option<String> = None;
     let mut open_path: Option<String> = None;
     let mut delete_id: Option<u64> = None;
+    let mut pause_id: Option<(u64, bool)> = None;
     body.spacing_mut().item_spacing.y = 0.0;
     ScrollArea::vertical()
         .id_salt("downloads_scroll")
@@ -1226,15 +1227,28 @@ fn draw_downloads(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
                     vec2(open_w, 28.0),
                 );
                 let show_button = d.finished && d.success;
+                let pause_rect =
+                    Rect::from_center_size(pos2(del_rect.left() - 24.0, r.center().y), vec2(28.0, 28.0));
+                let pause_shown = !d.finished && d.op.is_some();
                 let (status_text, status_color) = if !d.finished {
-                    (i18n::tr("Downloading…"), pal.muted)
+                    if d.paused {
+                        (i18n::tr("Paused"), pal.warning)
+                    } else {
+                        (i18n::tr("Downloading…"), pal.muted)
+                    }
                 } else if d.success {
                     (i18n::tr("Done"), pal.safe)
                 } else {
                     (i18n::tr("Failed"), pal.danger)
                 };
                 let status_font = FontId::new(11.5, family_semibold());
-                let status_x = if show_button { open_rect.left() - 14.0 } else { del_rect.left() - 12.0 };
+                let status_x = if show_button {
+                    open_rect.left() - 14.0
+                } else if pause_shown {
+                    pause_rect.left() - 6.0
+                } else {
+                    del_rect.left() - 12.0
+                };
                 ui.painter().text(
                     pos2(status_x, r.center().y - 10.0),
                     Align2::RIGHT_CENTER,
@@ -1255,6 +1269,55 @@ fn draw_downloads(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
                 let name = widgets::truncate_to_width(ui.painter(), &d.filename, &name_font, pal.ink, text_max);
                 ui.painter().text(pos2(text_left, r.center().y - 10.0), Align2::LEFT_CENTER, name, name_font, pal.ink);
 
+                // How far along it is, when the size is known.
+                if !d.finished && d.total > 0 && status_x > text_left + 20.0 {
+                    let fraction = (d.received as f32 / d.total as f32).clamp(0.0, 1.0);
+                    let track = Rect::from_min_max(
+                        pos2(text_left, r.bottom() - 10.0),
+                        pos2(status_x - 6.0, r.bottom() - 7.0),
+                    );
+                    ui.painter().rect_filled(track, CornerRadius::same(2), pal.tile);
+                    let filled = Rect::from_min_max(
+                        track.min,
+                        pos2(track.left() + track.width() * fraction, track.max.y),
+                    );
+                    ui.painter().rect_filled(filled, CornerRadius::same(2), pal.accent);
+                }
+
+                // Pause or resume, while the operation is alive.
+                if pause_shown {
+                    let hit = widgets::hit_button(ui, pause_rect, ("download_pause", d.id), true);
+                    if hit.hovered() {
+                        ui.painter().rect_filled(pause_rect, CornerRadius::same(7), pal.hover);
+                    }
+                    let c = pause_rect.center();
+                    if d.paused {
+                        ui.painter().add(egui::Shape::convex_polygon(
+                            vec![
+                                pos2(c.x - 3.0, c.y - 5.5),
+                                pos2(c.x - 3.0, c.y + 5.5),
+                                pos2(c.x + 5.0, c.y),
+                            ],
+                            pal.ink,
+                            Stroke::NONE,
+                        ));
+                    } else {
+                        for dx in [-2.5f32, 1.5] {
+                            ui.painter().rect_filled(
+                                Rect::from_center_size(pos2(c.x + dx, c.y), vec2(3.0, 11.0)),
+                                CornerRadius::same(1),
+                                pal.ink,
+                            );
+                        }
+                    }
+                    let tip = if d.paused { i18n::tr("Resume") } else { i18n::tr("Pause") };
+                    if hit.on_hover_text(tip).clicked() {
+                        if let Some(op) = d.op {
+                            pause_id = Some((op, !d.paused));
+                        }
+                    }
+                }
+
                 if show_button {
                     let open = widgets::quiet_button(ui, open_rect, ("download_open", d.id), i18n::tr("Open"), pal);
                     if open.clicked() {
@@ -1272,12 +1335,25 @@ fn draw_downloads(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
                 widgets::draw_icon(ui.painter(), del_rect.center(), 15.0, Icon::Trash, if del_hit.hovered() { pal.danger } else { pal.muted });
                 let del_hit = del_hit.on_hover_text(i18n::tr("Remove from list"));
                 if del_hit.clicked() {
+                    // A running download is cancelled first, not just forgotten.
+                    if !d.finished {
+                        if let Some(op) = d.op {
+                            crate::downloads::cancel(op);
+                        }
+                    }
                     delete_id = Some(d.id);
                 }
             }
             let _ = ui.allocate_exact_size(vec2(ui.available_width().max(120.0), 10.0), Sense::hover());
         });
 
+    if let Some((op, paused)) = pause_id {
+        if crate::downloads::set_paused(op, paused) {
+            if let Some(rec) = app.downloads.iter_mut().find(|d| d.op == Some(op)) {
+                rec.paused = paused;
+            }
+        }
+    }
     if let Some(id) = delete_id {
         app.downloads.retain(|d| d.id != id);
         app.store.save_downloads(&app.downloads);

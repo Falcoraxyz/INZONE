@@ -639,6 +639,10 @@ pub enum UiEvent {
     Pip { ok: bool, off: bool },
     DownloadStarted { url: String, filename: String, path: String, private: bool },
     DownloadCompleted { url: String, path: Option<String>, success: bool, private: bool },
+    /// A live download operation was created, by its id.
+    DownloadOperation { url: String, op: u64 },
+    DownloadProgress { op: u64, received: i64, total: i64 },
+    DownloadState { op: u64, done: bool },
     /// The sound of a page, for the music view: its spectrum bands (0..255).
     Music { pane: u64, bars: Vec<u8> },
     /// What the player says it is doing, in percent where it has a scale.
@@ -1958,10 +1962,8 @@ impl App {
             return;
         }
         self.update_checked_at = Some(Instant::now());
-        let Ok(url) = std::env::var("INZONE_UPDATE_URL") else {
-            return;
-        };
-        if url.trim().is_empty() {
+        let url = self.update_url();
+        if url.is_empty() {
             return;
         }
         let (tx, rx) = std::sync::mpsc::channel();
@@ -1974,10 +1976,8 @@ impl App {
 
     /// The manifest address to ask: the environment wins, then Settings.
     pub fn update_url(&self) -> String {
-        std::env::var("INZONE_UPDATE_URL")
-            .ok()
-            .filter(|u| !u.trim().is_empty())
-            .unwrap_or_else(|| self.prefs.update_url.trim().to_string())
+        let env = std::env::var("INZONE_UPDATE_URL").ok();
+        update::manifest_url(env.as_deref(), &self.prefs.update_url)
     }
 
     /// Check for a release now, whatever the hour is, and answer even when
@@ -2224,6 +2224,10 @@ impl App {
                         started_at: now_unix(),
                         finished: false,
                         success: false,
+                        received: 0,
+                        total: 0,
+                        paused: false,
+                        op: None,
                     };
                     self.next_download_id += 1;
                     self.downloads.push(rec);
@@ -2245,6 +2249,7 @@ impl App {
                 success,
                 private,
             } => {
+                crate::downloads::forget_url(&url);
                 // Nothing was recorded for a private download, and it must
                 // not mark an ordinary one finished.
                 if private {
@@ -2259,6 +2264,8 @@ impl App {
                 if let Some(rec) = record {
                     rec.finished = true;
                     rec.success = success;
+                    rec.op = None;
+                    rec.paused = false;
                     if let Some(p) = path {
                         rec.path = p;
                     }
@@ -2268,6 +2275,36 @@ impl App {
                         self.toast(format!("{} {name}", crate::i18n::tr("Downloaded")), Icon::Check);
                     } else {
                         self.toast(format!("{} · {name}", crate::i18n::tr("Download failed")), Icon::Warning);
+                    }
+                }
+            }
+            UiEvent::DownloadOperation { url, op } => {
+                if let Some(rec) = self
+                    .downloads
+                    .iter_mut()
+                    .rev()
+                    .find(|d| d.url == url && !d.finished)
+                {
+                    rec.op = Some(op);
+                } else {
+                    // Nothing will show it (a private download): let it go.
+                    crate::downloads::forget(op);
+                }
+            }
+            UiEvent::DownloadProgress {
+                op,
+                received,
+                total,
+            } => {
+                if let Some(rec) = self.downloads.iter_mut().find(|d| d.op == Some(op)) {
+                    rec.received = received;
+                    rec.total = total;
+                }
+            }
+            UiEvent::DownloadState { op, done } => {
+                if let Some(rec) = self.downloads.iter_mut().find(|d| d.op == Some(op)) {
+                    if done {
+                        rec.op = None;
                     }
                 }
             }
@@ -2669,6 +2706,7 @@ impl App {
                 let filters = self.filters.clone();
                 if let Some(wv) = &self.tabs[tab_idx].panes[pane_idx].webview {
                     let _ = crate::netblock::attach(wv, &blocker, filters, page_host);
+                    let _ = crate::downloads::attach(wv, self.bus.clone(), self.repaint.clone());
                     let _ = crate::wvsettings::apply(wv, self.prefs.passwords, self.prefs.passwords);
                     let _ = extensions::load_into(
                         wv,
@@ -7522,6 +7560,10 @@ mod tests {
             started_at: 1,
             finished,
             success: finished,
+            received: 0,
+            total: 0,
+            paused: false,
+            op: None,
         };
         let mut downloads = vec![dl(1, true), dl(2, false), dl(3, true)];
         assert_eq!(retain_unfinished_downloads(&mut downloads), 2);

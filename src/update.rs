@@ -38,6 +38,14 @@ pub fn parse_manifest(json: &str) -> Option<ReleaseInfo> {
     Some(info)
 }
 
+/// The manifest to read: the environment wins when set, else the pref.
+pub fn manifest_url(from_env: Option<&str>, from_prefs: &str) -> String {
+    match from_env.map(str::trim).filter(|u| !u.is_empty()) {
+        Some(url) => url.to_string(),
+        None => from_prefs.trim().to_string(),
+    }
+}
+
 fn core_parts(v: &str) -> Vec<u64> {
     let base = v.trim().trim_start_matches('v');
     let base = base.split(['-', '+']).next().unwrap_or(base);
@@ -135,6 +143,21 @@ pub fn download_verified(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_manifest_address_prefers_the_environment_then_the_pref() {
+        assert_eq!(
+            manifest_url(Some("https://a.test/u.json"), "https://b.test/u.json"),
+            "https://a.test/u.json"
+        );
+        assert_eq!(
+            manifest_url(Some("  "), "https://b.test/u.json"),
+            "https://b.test/u.json",
+            "an empty environment value falls back to the pref"
+        );
+        assert_eq!(manifest_url(None, " https://b.test/u.json "), "https://b.test/u.json");
+        assert_eq!(manifest_url(None, "  "), "", "empty turns checks off");
+    }
 
     #[test]
     fn versions_compare_the_way_people_expect() {

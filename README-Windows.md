@@ -144,11 +144,12 @@ strip in the window (`Esc` denies).
 
 ## Updates
 
-INZONE checks for a newer release at launch and once an hour, but only when
-`INZONE_UPDATE_URL` is set. The Check for updates button in Settings › About
-asks the address in the prefs instead (`update_url`, the project's manifest by
-default), so a check can be made by hand without any automatic traffic. The
-URL points at a small JSON manifest:
+INZONE checks for a newer release at launch and once an hour, reading the
+manifest address from the settings (`update_url`, this project's
+`https://falcoraxyz.github.io/INZONE/update.json` by default).
+`INZONE_UPDATE_URL` overrides it, and an empty address turns checks off. The
+Check for updates button in Settings › About asks the same address by hand.
+The URL points at a small JSON manifest:
 
 ```json
 { "version": "0.2.0", "url": "https://host/INZONE-Setup-0.2.0.exe",

@@ -223,6 +223,17 @@ pub struct DownloadRecord {
     pub started_at: i64,
     pub finished: bool,
     pub success: bool,
+    /// Bytes arrived and expected (0 when the size is unknown), and whether
+    /// the user paused it. Older files have none of these.
+    #[serde(default)]
+    pub received: i64,
+    #[serde(default)]
+    pub total: i64,
+    #[serde(default)]
+    pub paused: bool,
+    /// The live WebView2 operation, while it runs. Never written to disk.
+    #[serde(skip)]
+    pub op: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

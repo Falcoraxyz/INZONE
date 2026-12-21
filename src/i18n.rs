@@ -270,6 +270,8 @@ const INDONESIAN: &[(&str, &str)] = &[
     ("On here, following the setting above.", "Nyala di sini, mengikuti pengaturan di atas."),
     ("PAUSED SITES", "SITUS DIJEDA"),
     ("Resume", "Lanjutkan"),
+    ("Pause", "Jeda"),
+    ("Paused", "Dijeda"),
     ("Save", "Simpan"),
     ("Remove", "Hapus"),
     ("Today", "Hari ini"),

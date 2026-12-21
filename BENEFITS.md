@@ -72,6 +72,6 @@ where you point it.
 
 - Real page engine: WebView2, the Edge engine already on Windows
 - Small footprint: one Rust binary, no bundled browser engine
-- Nothing sent anywhere: no telemetry, no analytics, no crash reports
+- Nothing sent anywhere but an update check: no telemetry, no analytics, no crash reports
 - Everything local: history, bookmarks, passwords and cookies stay on the PC
 - Open source, MIT licensed

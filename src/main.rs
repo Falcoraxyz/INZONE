@@ -8,6 +8,7 @@
 mod app;
 mod audio;
 mod control;
+mod downloads;
 mod extensions;
 mod filters;
 mod i18n;
