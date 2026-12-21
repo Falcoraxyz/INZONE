@@ -2743,11 +2743,27 @@ impl App {
 
         if self.pending_focus_webview {
             self.pending_focus_webview = false;
-            if !self.is_blank_active() && self.panel == Panel::None {
-                ctx.send_viewport_cmd(ViewportCommand::Focus);
+            ctx.send_viewport_cmd(ViewportCommand::Focus);
+            // The page in front gets the keyboard; when the pane is blank it
+            // is egui's, so every page must let go of it first (a WebView2
+            // keeps the focus otherwise, and typing lands in the old pane).
+            let focused = self.tabs[self.active].focused;
+            let mut page = false;
+            for pane in &self.tabs[self.active].panes {
+                if let Some(wv) = &pane.webview {
+                    if pane.id == focused {
+                        page = true;
+                    } else {
+                        let _ = wv.focus_parent();
+                    }
+                }
+            }
+            if page {
                 if let Some(wv) = self.tabs[self.active].webview() {
                     let _ = wv.focus();
                 }
+            } else if self.panel == Panel::None {
+                self.field.focus_pending = true;
             }
         }
     }
@@ -5844,8 +5860,9 @@ impl App {
         }
         self.next_pane_id += 1;
         self.session_dirty = true;
-        self.field.focus_pending = true;
-        self.pending_focus_webview = false;
+        // The new pane is blank and has the keyboard: the pending focus pass
+        // takes it from the pages and gives it to the field.
+        self.pending_focus_webview = true;
         self.update_window_title();
         ctx.request_repaint();
     }
