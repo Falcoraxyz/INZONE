@@ -2390,6 +2390,11 @@ impl App {
         {
             return;
         }
+        // A blank pane is drawn by the interface (the home field, or a quiet
+        // tile), not by an empty page engine: about:blank is just black.
+        if self.tabs[tab_idx].panes[pane_idx].url.is_empty() {
+            return;
+        }
         let id = self.tabs[tab_idx].panes[pane_idx].id;
         let private = self.tabs[tab_idx].private;
         let combos = keys::all_combos(&self.prefs.shortcuts);
