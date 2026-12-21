@@ -778,8 +778,10 @@ pub fn engine_suggest_url(engine: SearchEngine, query: &str) -> Option<String> {
             Some(format!("https://duckduckgo.com/ac/?q={encoded}"))
         }
         SearchEngine::Bing => Some(format!("https://api.bing.com/osjson.aspx?query={encoded}")),
-        // Brave's endpoint is not documented; the field is quiet there.
-        SearchEngine::Brave => None,
+        // Brave's own OpenSearch descriptor uses this endpoint
+        // (search.brave.com/api/suggest); it is rate-limited, so a failure is
+        // just "no suggestions".
+        SearchEngine::Brave => Some(format!("https://search.brave.com/api/suggest?q={encoded}")),
     }
 }
 
@@ -1670,7 +1672,14 @@ mod tests {
         assert!(parse_engine_suggestions(SearchEngine::Google, "[]").is_empty());
         let url = engine_suggest_url(SearchEngine::Google, "rust lang").unwrap();
         assert!(url.contains("q=rust+lang"));
-        assert!(engine_suggest_url(SearchEngine::Brave, "x").is_none());
+        assert!(engine_suggest_url(SearchEngine::Brave, "x").is_some());
+        let brave = engine_suggest_url(SearchEngine::Brave, "x").unwrap();
+        assert!(brave.starts_with("https://search.brave.com/api/suggest?q=x"));
+        // Brave answers like Google: [query, [suggestions]].
+        assert_eq!(
+            parse_engine_suggestions(SearchEngine::Brave, r#"["rust",["rust","rust book"]]"#),
+            vec!["rust", "rust book"]
+        );
     }
 
     const CHROME_BOOKMARKS: &str = r#"<!DOCTYPE NETSCAPE-Bookmark-file-1>
