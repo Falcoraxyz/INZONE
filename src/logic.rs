@@ -871,6 +871,7 @@ pub const COMMANDS: &[CommandDesc] = &[
     CommandDesc { id: "install-update", label: "Install update", hint: "when one has been found", keys: "" },
     CommandDesc { id: "reload-filters", label: "Reload filter lists", hint: "from the Filters folder", keys: "" },
     CommandDesc { id: "update-filter-lists", label: "Update filter lists", hint: "Brave's and uBlock's, from the mirror", keys: "" },
+    CommandDesc { id: "music-view", label: "Music view", hint: "the sound of the page, on a pane", keys: "" },
     CommandDesc { id: "install-extension", label: "Install extension from link", hint: "a Chrome Web Store link on the clipboard", keys: "" },
     CommandDesc { id: "update-extensions", label: "Update extensions", hint: "check the Chrome Web Store", keys: "" },
     CommandDesc { id: "print-page", label: "Print page", hint: "", keys: "ctrl+p" },

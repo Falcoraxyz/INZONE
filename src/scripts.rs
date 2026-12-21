@@ -609,6 +609,113 @@ pub fn ads_script(on: bool) -> String {
     )
 }
 
+/// The music bridge, installed once per page: it exposes the player's controls
+/// and, while asked, sends the sound's spectrum back to the app.
+pub fn music_bridge_script() -> String {
+    r##"(function(){
+  if (window.__searchMusic) return;
+  const send = (m) => { try { window.chrome.webview.postMessage(JSON.stringify(m)); } catch (e) {} };
+  const video = () => document.querySelector('video.html5-main-video') || document.querySelector('video');
+  let ctx = null, analyser = null, data = null, timer = null;
+  const hook = () => {
+    const v = video();
+    if (!v) return false;
+    try {
+      if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
+      if (!analyser) {
+        let source = null;
+        // Taking the stream leaves the page's own audio untouched.
+        try {
+          const stream = v.captureStream ? v.captureStream() : null;
+          if (stream && stream.getAudioTracks().length) source = ctx.createMediaStreamSource(stream);
+        } catch (e) {}
+        if (!source) {
+          try {
+            source = ctx.createMediaElementSource(v);
+            source.connect(ctx.destination);
+          } catch (e) {
+            send({ type: 'music-error', error: 'the player refuses audio capture' });
+            return true;
+          }
+        }
+        analyser = ctx.createAnalyser();
+        analyser.fftSize = 256;
+        analyser.smoothingTimeConstant = 0.8;
+        source.connect(analyser);
+        data = new Uint8Array(analyser.frequencyBinCount);
+      }
+      if (ctx.state === 'suspended') ctx.resume();
+      return true;
+    } catch (e) {
+      send({ type: 'music-error', error: String(e) });
+      return true;
+    }
+  };
+  window.__searchMusic = {
+    on(on) {
+      if (timer) { clearInterval(timer); timer = null; }
+      if (!on) return;
+      hook();
+      timer = setInterval(() => {
+        if (!analyser && !hook()) return;
+        if (!analyser) return;
+        analyser.getByteFrequencyData(data);
+        send({ type: 'music', bars: Array.prototype.slice.call(data, 0, 48) });
+      }, 110);
+    },
+    state() {
+      const v = video();
+      if (!v) return;
+      send({ type: 'music-state', paused: v.paused, rate: v.playbackRate, volume: v.volume, muted: v.muted });
+    },
+    toggle() {
+      const v = video();
+      if (!v) return;
+      if (v.paused) v.play(); else v.pause();
+      this.state();
+    },
+    rate(r) {
+      const v = video();
+      if (!v) return;
+      v.playbackRate = Math.max(0.25, Math.min(2, r));
+      this.state();
+    },
+    volume(x) {
+      const v = video();
+      if (!v) return;
+      v.muted = x <= 0;
+      v.volume = Math.max(0, Math.min(1, x));
+      this.state();
+    }
+  };
+})();"##
+    .to_string()
+}
+
+/// Start or stop the spectrum stream.
+pub fn music_on_script(on: bool) -> String {
+    format!(
+        "window.__searchMusic && window.__searchMusic.on({});",
+        if on { "true" } else { "false" }
+    )
+}
+
+pub fn music_toggle_script() -> String {
+    "window.__searchMusic && window.__searchMusic.toggle();".to_string()
+}
+
+pub fn music_rate_script(rate: f32) -> String {
+    format!("window.__searchMusic && window.__searchMusic.rate({rate});")
+}
+
+pub fn music_volume_script(volume: f32) -> String {
+    format!("window.__searchMusic && window.__searchMusic.volume({volume});")
+}
+
+pub fn music_state_script() -> String {
+    "window.__searchMusic && window.__searchMusic.state();".to_string()
+}
+
 /// YouTube's player ads are not requests the filter engine can refuse: the
 /// player asks for them itself. This installs once per page and does what it
 /// can from outside - hides the ad shelves, clicks Skip, and runs the ad
@@ -814,6 +921,12 @@ mod tests {
             reader_tune_script(740, 20),
             youtube_script(),
             youtube_bootstrap_script(),
+            music_bridge_script(),
+            music_on_script(true),
+            music_toggle_script(),
+            music_rate_script(1.25),
+            music_volume_script(0.5),
+            music_state_script(),
             float_video_script(),
 
             combos_script(&["ctrl+l".to_string()], "ctrl+shift+p"),

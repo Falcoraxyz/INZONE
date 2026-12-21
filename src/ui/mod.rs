@@ -2,6 +2,7 @@
 //! collapsed rail when the column is folded away.
 
 pub mod content;
+pub mod music;
 pub mod panels;
 pub mod sidebar;
 pub mod status;

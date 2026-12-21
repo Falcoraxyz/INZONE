@@ -137,6 +137,7 @@ pub enum PaletteAct {
     ExportBookmarks,
     ReloadFilters,
     UpdateFilterLists,
+    MusicView,
     InstallExtension,
     UpdateExtensions,
     PrintPage,
@@ -181,6 +182,7 @@ pub fn palette_action(id: &str) -> Option<PaletteAct> {
         "export-bookmarks" => PaletteAct::ExportBookmarks,
         "reload-filters" => PaletteAct::ReloadFilters,
         "update-filter-lists" => PaletteAct::UpdateFilterLists,
+        "music-view" => PaletteAct::MusicView,
         "install-extension" => PaletteAct::InstallExtension,
         "update-extensions" => PaletteAct::UpdateExtensions,
         "print-page" => PaletteAct::PrintPage,
@@ -637,6 +639,11 @@ pub enum UiEvent {
     Pip { ok: bool, off: bool },
     DownloadStarted { url: String, filename: String, path: String, private: bool },
     DownloadCompleted { url: String, path: Option<String>, success: bool, private: bool },
+    /// The sound of a page, for the music view: its spectrum bands (0..255).
+    Music { pane: u64, bars: Vec<u8> },
+    /// What the player says it is doing, in percent where it has a scale.
+    MusicState { paused: bool, rate_pct: u32, volume_pct: u32, muted: bool },
+    MusicError(String),
 }
 
 #[derive(Default)]
@@ -1076,6 +1083,15 @@ pub struct App {
     pub hide: HideState,
     pub toast: Option<Toast>,
 
+    /// The pane shown as a music screen, and what its sound is doing.
+    pub music_view: Option<u64>,
+    pub music_bars: Vec<u8>,
+    pub music_history: VecDeque<f32>,
+    pub music_error: Option<String>,
+    pub music_paused: bool,
+    pub music_rate: f32,
+    pub music_volume: f32,
+
     /// Calls from an agent, answered on a frame, and one waiting for a nod.
     pub control_rx: Option<std::sync::mpsc::Receiver<ControlCall>>,
     pub pending_consent: Option<ControlCall>,
@@ -1420,6 +1436,13 @@ impl App {
             find: FindState::default(),
             hide: HideState::default(),
             toast: None,
+            music_view: None,
+            music_bars: Vec::new(),
+            music_history: VecDeque::new(),
+            music_error: None,
+            music_paused: false,
+            music_rate: 1.0,
+            music_volume: 1.0,
             control_rx: None,
             pending_consent: None,
             update: None,
@@ -2248,6 +2271,29 @@ impl App {
                     }
                 }
             }
+            UiEvent::Music { pane, bars } => {
+                if self.music_view == Some(pane) {
+                    let level = bars.iter().map(|b| *b as f32).sum::<f32>()
+                        / (bars.len().max(1) as f32)
+                        / 255.0;
+                    self.music_bars = bars;
+                    self.music_history.push_back(level);
+                    while self.music_history.len() > 160 {
+                        self.music_history.pop_front();
+                    }
+                }
+            }
+            UiEvent::MusicState {
+                paused,
+                rate_pct,
+                volume_pct,
+                muted,
+            } => {
+                self.music_paused = paused;
+                self.music_rate = rate_pct as f32 / 100.0;
+                self.music_volume = if muted { 0.0 } else { volume_pct as f32 / 100.0 };
+            }
+            UiEvent::MusicError(err) => self.music_error = Some(err),
         }
     }
 
@@ -2680,6 +2726,13 @@ impl App {
             if ads_on && (host == "youtube.com" || host.ends_with(".youtube.com")) {
                 let _ = wv.evaluate_script(&scripts::youtube_script());
             }
+            // The music screen's bridge (it only listens when asked).
+            if host == "youtube.com" || host.ends_with(".youtube.com") {
+                let _ = wv.evaluate_script(&scripts::music_bridge_script());
+                if self.music_view == Some(pane.id) {
+                    let _ = wv.evaluate_script(&scripts::music_on_script(true));
+                }
+            }
         }
     }
 
@@ -2756,8 +2809,10 @@ impl App {
         let desired: Vec<(u64, Rect)> = match web_area {
             Some(area) if self.panel == Panel::None => {
                 let tab = &self.tabs[self.active];
+                let music = self.music_view;
                 layout_rects(&tab.layout, area, PANE_GAP)
                     .into_iter()
+                    .filter(|(id, _)| music != Some(*id))
                     .map(|(id, cell)| (id, webview_rect(cell, tab.panes.len())))
                     .collect()
             }
@@ -3542,6 +3597,10 @@ impl App {
             drop(pane.webview);
         }
         self.web_shown.retain(|(id, _)| !pane_ids.contains(id));
+        // A music screen whose pane is gone goes too.
+        if self.music_view.map(|id| self.pane_position(id).is_none()).unwrap_or(false) {
+            self.music_view = None;
+        }
         // A group whose last tab just closed goes away too.
         self.prune_groups();
         self.session_dirty = true;
@@ -4965,6 +5024,7 @@ impl App {
                 }
             }
             PaletteAct::UpdateFilterLists => self.update_filter_lists(ctx),
+            PaletteAct::MusicView => self.toggle_music_view(ctx),
             PaletteAct::InstallExtension => self.install_extension_from_link(ctx),            PaletteAct::UpdateExtensions => self.update_extensions(ctx),
             PaletteAct::PrintPage => self.print_page(ctx),
             PaletteAct::ToggleFullscreen => self.toggle_fullscreen(ctx),
@@ -5969,6 +6029,43 @@ fn handle_ipc(pane_id: u64, body: &str, bus: &Rc<RefCell<Bus>>, ctx: &egui::Cont
             let off = value.get("off").and_then(|v| v.as_bool()).unwrap_or(false);
             push_event(bus, ctx, UiEvent::Pip { ok, off });
         }
+        "music" => {
+            let bars = value
+                .get("bars")
+                .and_then(|v| v.as_array())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_f64())
+                        .map(|x| x.clamp(0.0, 255.0) as u8)
+                        .collect()
+                })
+                .unwrap_or_default();
+            push_event(bus, ctx, UiEvent::Music { pane: pane_id, bars });
+        }
+        "music-state" => {
+            let paused = value.get("paused").and_then(|v| v.as_bool()).unwrap_or(false);
+            let rate = value.get("rate").and_then(|v| v.as_f64()).unwrap_or(1.0);
+            let volume = value.get("volume").and_then(|v| v.as_f64()).unwrap_or(1.0);
+            let muted = value.get("muted").and_then(|v| v.as_bool()).unwrap_or(false);
+            push_event(
+                bus,
+                ctx,
+                UiEvent::MusicState {
+                    paused,
+                    rate_pct: (rate * 100.0).round() as u32,
+                    volume_pct: (volume * 100.0).round() as u32,
+                    muted,
+                },
+            );
+        }
+        "music-error" => {
+            let error = value
+                .get("error")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            push_event(bus, ctx, UiEvent::MusicError(error));
+        }
         _ => {}
     }
 }
@@ -6000,11 +6097,79 @@ impl App {
         ctx.request_repaint();
     }
 
-    pub fn close_focused_pane(&mut self, ctx: &egui::Context) {
-        match self.tabs[self.active].close_focused() {
+    /// Show the focused pane as a music screen, or put its page back.
+    pub fn toggle_music_view(&mut self, ctx: &egui::Context) {
+        let pane = self.tabs[self.active].focused().id;
+        if self.music_view == Some(pane) {
+            self.music_view = None;
+            self.music_history.clear();
+            self.music_bars.clear();
+            if let Some(wv) = self.tabs[self.active].webview() {
+                let _ = wv.evaluate_script(&scripts::music_on_script(false));
+            }
+        } else {
+            if self.tabs[self.active].focused().webview.is_none() {
+                self.toast(crate::i18n::tr("Open a page first"), Icon::Warning);
+                return;
+            }
+            // A pane that was on screen stops its stream.
+            if let Some(old) = self.music_view {
+                if old != pane {
+                    if let Some((ti, pi)) = self.pane_position(old) {
+                        if let Some(wv) = &self.tabs[ti].panes[pi].webview {
+                            let _ = wv.evaluate_script(&scripts::music_on_script(false));
+                        }
+                    }
+                }
+            }
+            self.music_view = Some(pane);
+            self.music_error = None;
+            self.music_history.clear();
+            if let Some(wv) = self.tabs[self.active].webview() {
+                let _ = wv.evaluate_script(&scripts::music_bridge_script());
+                let _ = wv.evaluate_script(&scripts::music_on_script(true));
+                let _ = wv.evaluate_script(&scripts::music_state_script());
+            }
+        }
+        self.pending_focus_webview = true;
+        ctx.request_repaint();
+    }
+
+    /// The webview of the pane on the music screen.
+    fn music_webview(&self) -> Option<&WebView> {
+        let pane_id = self.music_view?;
+        let (tab_idx, pane_idx) = self.pane_position(pane_id)?;
+        self.tabs[tab_idx].panes[pane_idx].webview.as_ref()
+    }
+
+    pub fn music_toggle(&mut self) {
+        self.music_paused = !self.music_paused;
+        if let Some(wv) = self.music_webview() {
+            let _ = wv.evaluate_script(&scripts::music_toggle_script());
+        }
+    }
+
+    pub fn music_set_rate(&mut self, rate: f32) {
+        self.music_rate = rate;
+        if let Some(wv) = self.music_webview() {
+            let _ = wv.evaluate_script(&scripts::music_rate_script(rate));
+        }
+    }
+
+    pub fn music_set_volume(&mut self, volume: f32) {
+        self.music_volume = volume.clamp(0.0, 1.0);
+        if let Some(wv) = self.music_webview() {
+            let _ = wv.evaluate_script(&scripts::music_volume_script(self.music_volume));
+        }
+    }
+
+    pub fn close_focused_pane(&mut self, ctx: &egui::Context) {        match self.tabs[self.active].close_focused() {
             Some(removed) => {
                 drop(removed.webview);
                 self.web_shown.retain(|(shown, _)| *shown != removed.id);
+                if self.music_view == Some(removed.id) {
+                    self.music_view = None;
+                }
                 self.session_dirty = true;
                 self.pending_focus_webview = true;
                 self.update_window_title();
@@ -6081,6 +6246,7 @@ impl App {
             Key::N => self.cycle_tab(1, ctx),
             Key::P => self.cycle_tab(-1, ctx),
             Key::W => self.close_tab(self.active, ctx),
+            Key::M => self.toggle_music_view(ctx),
             Key::F => self.open_find(ctx),
             Key::Escape | Key::Q => {
                 if !self.is_blank_active() {

@@ -118,7 +118,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
     let url_max = (rect.right() - right_reserved - left).max(20.0);
     let (text, color) = if app.prefix.is_some() {
         (
-            i18n::tr("| split right · - split down · h/j/k/l focus · x close pane · c new tab · w close tab · esc")
+            i18n::tr("| split right · - split down · h/j/k/l focus · x close pane · c new tab · w close tab · m music · esc")
                 .to_string(),
             pal.warning,
         )

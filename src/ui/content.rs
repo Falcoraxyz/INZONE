@@ -102,6 +102,10 @@ pub fn draw(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) -> Option<Rec
     // has the keyboard, and a quiet title tile when it doesn't.
     let mut activate: Option<u64> = None;
     for (id, cell, pane_has_view, blank, title) in &cells {
+        if app.music_view == Some(*id) {
+            crate::ui::music::draw(app, ui, *cell, pal);
+            continue;
+        }
         if *id == focused_id {
             if *blank {
                 draw_home(app, ui, *cell, pal);
