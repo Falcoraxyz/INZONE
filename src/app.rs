@@ -1079,6 +1079,8 @@ pub struct App {
     pub update_download_rx:
         Option<std::sync::mpsc::Receiver<Result<std::path::PathBuf, String>>>,
     pub update_checked_at: Option<Instant>,
+    /// A check asked for by hand, which answers even when nothing is newer.
+    pub manual_update_check: bool,
 
     /// The text the engine suggestions belong to, and the suggestions.
     pub engine_query: String,
@@ -1416,6 +1418,7 @@ impl App {
             update_rx: None,
             update_download_rx: None,
             update_checked_at: None,
+            manual_update_check: false,
             engine_query: String::new(),
             engine_suggestions: Vec::new(),
             suggest_requested: None,
@@ -1875,18 +1878,31 @@ impl App {
         if let Some(rx) = &self.update_rx {
             if let Ok(found) = rx.try_recv() {
                 self.update_rx = None;
-                if let Some(info) = found {
-                    if update::is_newer(VERSION, &info.version)
-                        && self.update.as_ref().map(|u| u.version.clone())
+                match found {
+                    Some(info) if update::is_newer(VERSION, &info.version) => {
+                        if self.update.as_ref().map(|u| u.version.clone())
                             != Some(info.version.clone())
-                    {
-                        self.toast(
-                            format!("INZONE {} {} · >install update", info.version, crate::i18n::tr("is available")),
-                            Icon::Download,
-                        );
+                            || self.manual_update_check
+                        {
+                            self.toast(
+                                format!("INZONE {} {} · >install update", info.version, crate::i18n::tr("is available")),
+                                Icon::Download,
+                            );
+                        }
                         self.update = Some(info);
                     }
+                    Some(_) => {
+                        if self.manual_update_check {
+                            self.toast(crate::i18n::tr("INZONE is up to date"), Icon::Check);
+                        }
+                    }
+                    None => {
+                        if self.manual_update_check {
+                            self.toast(crate::i18n::tr("Couldn't check for updates"), Icon::Warning);
+                        }
+                    }
                 }
+                self.manual_update_check = false;
             }
         }
         if let Some(rx) = &self.update_download_rx {
@@ -1921,6 +1937,33 @@ impl App {
             let _ = tx.send(info);
         });
         self.update_rx = Some(rx);
+    }
+
+    /// Check for a release now, whatever the hour is, and answer even when
+    /// there is nothing newer.
+    pub fn check_updates_now(&mut self, ctx: &egui::Context) {
+        if self.update_rx.is_some() {
+            self.toast(crate::i18n::tr("Already checking for updates"), Icon::Download);
+            return;
+        }
+        let url = std::env::var("INZONE_UPDATE_URL").unwrap_or_default();
+        if url.trim().is_empty() {
+            self.toast(
+                crate::i18n::tr("No update address is set (INZONE_UPDATE_URL)"),
+                Icon::Warning,
+            );
+            return;
+        }
+        self.update_checked_at = Some(Instant::now());
+        self.manual_update_check = true;
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let info = update::check(&url);
+            let _ = tx.send(info);
+        });
+        self.update_rx = Some(rx);
+        self.toast(crate::i18n::tr("Checking for updates…"), Icon::Download);
+        ctx.request_repaint();
     }
 
     /// Download the found release in the background, check its hash, and hand

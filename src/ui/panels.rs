@@ -1489,10 +1489,14 @@ fn two_line_label_text(ui: &Ui, left: f32, r: Rect, title: &str, subtitle: &str,
     let title_text = widgets::truncate_to_width(ui.painter(), title, &title_font, pal.ink, max_w);
     ui.painter().text(pos2(left, r.top() + 22.0), Align2::LEFT_CENTER, title_text, title_font, pal.ink);
     let lines = widgets::wrap_text(ui.painter(), subtitle, &sub_font, pal.muted, max_w);
+    // Only the lines the row is tall enough for: a caption cut by the next
+    // row looks broken.
+    let line_h = 16.0;
+    let fit = ((((r.height() - 49.0) / line_h).floor()) as usize + 1).clamp(2, 3);
     let mut y = r.top() + 42.0;
-    for line in lines.into_iter().take(2) {
+    for line in lines.into_iter().take(fit) {
         ui.painter().text(pos2(left, y), Align2::LEFT_CENTER, line, sub_font.clone(), pal.muted);
-        y += 16.0;
+        y += line_h;
     }
 }
 
@@ -1518,6 +1522,7 @@ enum SettingsAct {
     AgentControl(bool),
     ApplyNetwork,
     CheckProxy,
+    CheckUpdates,
 }
 
 fn draw_settings(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
@@ -1873,7 +1878,7 @@ fn draw_settings(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
             };
             {
                 let field_w = if stacked { inner_w } else { 300.0f32.min(inner_w * 0.52) };
-                let r = slot(ui, 62.0, inner_w, offset);
+                let r = slot(ui, 84.0, inner_w, offset);
                 let field_rect = if stacked {
                     Rect::from_min_size(pos2(r.left(), r.top() + 34.0), vec2(field_w, 26.0))
                 } else {
@@ -1905,7 +1910,7 @@ fn draw_settings(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
             }
             {
                 let field_w = if stacked { inner_w } else { 300.0f32.min(inner_w * 0.52) };
-                let r = slot(ui, 62.0, inner_w, offset);
+                let r = slot(ui, 84.0, inner_w, offset);
                 let field_rect = if stacked {
                     Rect::from_min_size(pos2(r.left(), r.top() + 34.0), vec2(field_w, 26.0))
                 } else {
@@ -2026,7 +2031,17 @@ fn draw_settings(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
                     y += 18.0;
                 }
             }
-            let _ = slot(ui, 96.0, inner_w, offset);
+            {
+                let r = slot(ui, 40.0, inner_w, offset);
+                let btn =
+                    Rect::from_min_size(pos2(r.left() + 4.0, r.top() + 6.0), vec2(170.0, 26.0));
+                if widgets::quiet_button(ui, btn, "check_updates", i18n::tr("Check for updates"), pal)
+                    .clicked()
+                {
+                    actions.push(SettingsAct::CheckUpdates);
+                }
+            }
+            let _ = slot(ui, 56.0, inner_w, offset);
         });
 
     for act in actions {
@@ -2069,6 +2084,7 @@ fn draw_settings(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
             SettingsAct::AgentControl(on) => app.set_agent_control(on, &ctx),
             SettingsAct::ApplyNetwork => app.apply_network(&ctx),
             SettingsAct::CheckProxy => app.check_proxy(&ctx),
+            SettingsAct::CheckUpdates => app.check_updates_now(&ctx),
             SettingsAct::OpenExtensionsFolder => {
                 let dir = app.store.extensions_dir.to_string_lossy().to_string();
                 app.open_external_path(&dir, false, &ctx);
