@@ -64,6 +64,16 @@ pub fn cancel(id: u64) -> bool {
     })
 }
 
+/// Whether this operation was paused by the app.
+pub fn is_paused(id: u64) -> bool {
+    OPERATIONS.with(|ops| {
+        ops.borrow()
+            .get(&id)
+            .map(|o| o.paused)
+            .unwrap_or(false)
+    })
+}
+
 /// Drop an operation the app is done with.
 pub fn forget(id: u64) {
     OPERATIONS.with(|ops| {

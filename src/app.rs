@@ -2249,12 +2249,27 @@ impl App {
                 success,
                 private,
             } => {
-                crate::downloads::forget_url(&url);
                 // Nothing was recorded for a private download, and it must
                 // not mark an ordinary one finished.
                 if private {
+                    crate::downloads::forget_url(&url);
                     return;
                 }
+                // Pausing interrupts the download too: wry reports that as a
+                // failed completion. It is only paused, and it can resume.
+                if let Some(rec) = self.downloads.iter().rev().find(|d| !d.finished && d.url == url) {
+                    if let Some(op) = rec.op {
+                        if crate::downloads::is_paused(op) {
+                            if let Some(rec) =
+                                self.downloads.iter_mut().find(|d| d.op == Some(op))
+                            {
+                                rec.paused = true;
+                            }
+                            return;
+                        }
+                    }
+                }
+                crate::downloads::forget_url(&url);
                 let matching = self
                     .downloads
                     .iter()
