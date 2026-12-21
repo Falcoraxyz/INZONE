@@ -1063,8 +1063,6 @@ pub struct App {
     /// Apply writes them to the prefs.
     pub proxy_text: String,
     pub ua_text: String,
-    /// The update manifest address as it is being typed in Settings.
-    pub update_url_text: String,
 
     pub panel: Panel,
     pub panel_query: String,
@@ -1345,7 +1343,6 @@ impl App {
         let next_download_id = downloads.iter().map(|d| d.id).max().unwrap_or(0) + 1;
         let proxy_text = prefs.proxy.clone();
         let ua_text = prefs.user_agent.clone();
-        let update_url_text = prefs.update_url.clone();
 
         let mut app = Self {
             window,
@@ -1410,7 +1407,6 @@ impl App {
             next_download_id,
             proxy_text,
             ua_text,
-            update_url_text,
             panel: Panel::None,
             panel_query: String::new(),
             panel_query_focus_pending: false,
@@ -1965,9 +1961,6 @@ impl App {
             self.toast(crate::i18n::tr("Already checking for updates"), Icon::Download);
             return;
         }
-        // What is typed is what is checked, and it is kept.
-        self.prefs.update_url = self.update_url_text.trim().to_string();
-        self.store.save_prefs(&self.prefs);
         let url = self.update_url();
         if url.is_empty() {
             self.toast(
