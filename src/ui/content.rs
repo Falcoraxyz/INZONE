@@ -437,7 +437,13 @@ fn draw_home(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
         .layout_no_wrap(word.to_string(), head_font.clone(), pal.ink);
     let head_w = head_galley.rect.width();
     let head_left = rect.center().x - (head_w + 14.0) * 0.5;
-    let head_top = top - head_size - 34.0;
+    // In a narrow pane the field sits near the top, so the name is placed
+    // from the pane's edge; on a wide one it hangs above the field.
+    let head_top = if compact {
+        rect.top() + 12.0
+    } else {
+        top - head_size - 34.0
+    };
     ui.painter().galley(pos2(head_left, head_top), head_galley, pal.ink);
     // A block cursor after the name, blinking like a terminal's.
     let on = ((ui.input(|i| i.time) * 2.0) as u64).is_multiple_of(2);
