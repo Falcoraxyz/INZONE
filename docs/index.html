@@ -1,0 +1,495 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>INZONE · A quiet browser for Windows</title>
+  <meta name="description" content="INZONE is a quiet, open source browser for Windows: one field, a column of tabs, and the page. Built in Rust on WebView2." />
+  <meta property="og:title" content="INZONE · A quiet browser for Windows" />
+  <meta property="og:description" content="One field, a column of tabs, and the page. Open source, MIT licensed, built in Rust on WebView2." />
+  <meta property="og:type" content="website" />
+  <meta property="og:image" content="assets/inzone-home.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <link rel="icon" type="image/png" href="assets/zone-128.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #181818;
+      --surface: #1F1F1F;
+      --surface-2: #272727;
+      --line: #313131;
+      --ink: #EDEDED;
+      --muted: #9B9B9B;
+      --faint: #6E6E6E;
+      --accent: #89B4FA;
+      --radius: 16px;
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+      --mono: "Geist Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+      --sans: "Geist", system-ui, "Segoe UI", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--sans);
+      font-size: 16px;
+      line-height: 24px;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+    img, video { max-width: 100%; display: block; }
+    a { color: inherit; text-decoration: none; }
+    a:focus-visible, button:focus-visible, summary:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 3px;
+      border-radius: 4px;
+    }
+    .skip {
+      position: absolute; left: 16px; top: -48px; z-index: 10;
+      background: var(--ink); color: #111; padding: 8px 12px; border-radius: 8px;
+      transition: top .3s var(--ease);
+    }
+    .skip:focus { top: 16px; }
+    .wrap { width: min(1120px, 100% - 48px); margin: 0 auto; }
+
+    /* Type styles, all from the scale */
+    .h1 { font-size: 60px; line-height: 60px; font-weight: 600; letter-spacing: -1.5px; margin: 0; }
+    .h2 { font-size: 36px; line-height: 40px; font-weight: 600; letter-spacing: -0.6px; margin: 0; }
+    .h3 { font-size: 20px; line-height: 28px; font-weight: 600; margin: 0; }
+    .body { font-size: 16px; line-height: 24px; font-weight: 400; color: var(--muted); margin: 0; }
+    .small { font-size: 14px; line-height: 20px; color: var(--muted); }
+    .caption { font-size: 12px; line-height: 16px; font-weight: 500; color: var(--faint); }
+    .mono { font-family: var(--mono); }
+    .kicker {
+      font-family: var(--mono); font-size: 12px; line-height: 16px; font-weight: 500;
+      letter-spacing: 1.5px; text-transform: uppercase; color: var(--accent);
+    }
+
+    /* Navigation: a compact floating bar */
+    .nav-shell { position: sticky; top: 16px; z-index: 5; padding: 0 24px; }
+    .nav {
+      width: min(960px, 100%); margin: 0 auto;
+      display: flex; align-items: center; gap: 24px;
+      padding: 8px 8px 8px 16px;
+      background: rgba(31, 31, 31, 0.72);
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+    }
+    .brand { display: flex; align-items: center; gap: 8px; font-weight: 600; letter-spacing: 1px; font-size: 14px; }
+    .brand img { width: 22px; height: 22px; border-radius: 5px; }
+    .nav-links { display: flex; gap: 24px; margin-left: auto; }
+    .nav-links a { font-size: 14px; color: var(--muted); transition: color .3s var(--ease); }
+    .nav-links a:hover { color: var(--ink); }
+    .btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      background: var(--ink); color: #111;
+      padding: 8px 12px; border: 0; border-radius: 8px;
+      font-family: var(--sans); font-size: 16px; line-height: 24px; font-weight: 600;
+      cursor: pointer;
+      transition: transform .5s var(--ease), background .3s var(--ease), opacity .3s var(--ease);
+    }
+    .btn:hover { transform: translateY(-1px); background: #fff; }
+    .btn:active { transform: scale(0.98); }
+    .btn-sm { font-size: 14px; line-height: 20px; padding: 6px 12px; border-radius: 999px; }
+    .btn-ghost { background: transparent; color: var(--ink); border: 1px solid var(--line); }
+    .btn-ghost:hover { background: var(--surface); }
+
+    /* Hero */
+    .hero { padding: 80px 0 64px; text-align: center; }
+    .hero .kicker { display: block; margin-bottom: 24px; }
+    .hero h1 {
+      max-width: 680px; margin: 0 auto;
+      background: linear-gradient(90deg, #FFFFFF, #9B9B9B);
+      -webkit-background-clip: text; background-clip: text;
+      color: transparent;
+    }
+    .hero .body { max-width: 680px; margin: 24px auto 0; }
+    .hero-actions { display: flex; justify-content: center; align-items: center; gap: 16px; margin-top: 32px; flex-wrap: wrap; }
+    .hero-actions .caption { color: var(--faint); }
+    .proof {
+      display: flex; justify-content: center; gap: 24px; flex-wrap: wrap;
+      margin-top: 32px; color: var(--faint);
+      font-family: var(--mono); font-size: 12px; line-height: 16px;
+    }
+    .proof span { display: inline-flex; align-items: center; gap: 8px; }
+    .proof span::before { content: ""; width: 4px; height: 4px; border-radius: 50%; background: var(--accent); }
+
+    /* The window frame around media */
+    .window {
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--surface);
+      overflow: hidden;
+      margin-top: 48px;
+    }
+    .window video, .window img { width: 100%; height: auto; }
+    .window .bar {
+      display: flex; align-items: center; gap: 8px;
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--line);
+      font-family: var(--mono); font-size: 12px; color: var(--faint);
+    }
+    .window .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--line); }
+
+    /* Sections */
+    section { padding: 80px 0; }
+    .section-head { max-width: 680px; margin-bottom: 40px; }
+    .section-head .h2 { margin-top: 16px; }
+    .section-head .body { margin-top: 16px; }
+
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 24px;
+    }
+    .card .h3 { margin-bottom: 8px; }
+    .card .icon {
+      width: 32px; height: 32px; border-radius: 8px;
+      display: grid; place-items: center;
+      background: var(--surface-2); color: var(--accent);
+      margin-bottom: 16px;
+    }
+    .card .icon svg { width: 16px; height: 16px; }
+
+    /* Tagline reveal */
+    .tagline { text-align: center; padding: 96px 0; }
+    .tagline .h2 { max-width: 680px; margin: 0 auto; font-size: 48px; line-height: 56px; }
+    .word { opacity: 0.3; transition: opacity .6s var(--ease); }
+    .word.on { opacity: 1; }
+
+    /* Showcase */
+    figure { margin: 0; }
+    figure img {
+      border: 1px solid var(--line); border-radius: 12px;
+      transition: transform .5s var(--ease), border-color .3s var(--ease);
+    }
+    figure:hover img { transform: translateY(-2px); border-color: var(--muted); }
+    figcaption { margin-top: 12px; font-family: var(--mono); font-size: 12px; color: var(--faint); }
+
+    /* Steps */
+    .step { display: flex; flex-direction: column; gap: 12px; }
+    .step .n {
+      width: 32px; height: 32px; border-radius: 999px;
+      border: 1px solid var(--line); display: grid; place-items: center;
+      font-family: var(--mono); font-size: 14px; color: var(--accent);
+    }
+
+    /* FAQ */
+    .faq { max-width: 800px; }
+    details {
+      border-bottom: 1px solid var(--line);
+      padding: 24px 0;
+    }
+    details summary {
+      cursor: pointer; list-style: none;
+      display: flex; justify-content: space-between; align-items: center; gap: 24px;
+      font-size: 20px; line-height: 28px; font-weight: 500;
+    }
+    details summary::-webkit-details-marker { display: none; }
+    details summary .plus {
+      width: 16px; height: 16px; position: relative; flex: none;
+      transition: transform .5s var(--ease);
+    }
+    details summary .plus::before, details summary .plus::after {
+      content: ""; position: absolute; background: var(--muted); border-radius: 2px;
+      transition: opacity .3s var(--ease);
+    }
+    details summary .plus::before { left: 0; right: 0; top: 7px; height: 2px; }
+    details summary .plus::after { top: 0; bottom: 0; left: 7px; width: 2px; }
+    details[open] summary .plus { transform: rotate(90deg); }
+    details[open] summary .plus::after { opacity: 0; }
+    details .body { margin-top: 16px; max-width: 680px; }
+
+    /* Final */
+    .final {
+      text-align: center;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 64px 24px;
+    }
+    .final .h2 { max-width: 680px; margin: 0 auto; }
+    .final .body { max-width: 520px; margin: 16px auto 32px; }
+
+    footer { padding: 48px 0 64px; border-top: 1px solid var(--line); margin-top: 80px; }
+    .foot { display: flex; justify-content: space-between; gap: 24px; flex-wrap: wrap; align-items: center; }
+    .foot-links { display: flex; gap: 24px; flex-wrap: wrap; font-size: 14px; color: var(--muted); }
+    .foot-links a:hover { color: var(--ink); }
+
+    /* Motion */
+    .rise { opacity: 0; transform: translateY(32px); transition: opacity .7s var(--ease), transform .7s var(--ease); }
+    .rise.on { opacity: 1; transform: none; }
+
+    @media (max-width: 820px) {
+      .h1 { font-size: 36px; line-height: 40px; letter-spacing: -0.5px; }
+      .h2 { font-size: 30px; line-height: 36px; }
+      .tagline .h2 { font-size: 30px; line-height: 36px; }
+      .grid-2, .grid-3 { grid-template-columns: 1fr; }
+      .nav-links { display: none; }
+      .nav { gap: 8px; }
+      section { padding: 64px 0; }
+      .hero { padding: 48px 0; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+      .rise { opacity: 1; transform: none; }
+      .word { opacity: 1; }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <div class="nav-shell">
+    <nav class="nav" aria-label="Main">
+      <a class="brand" href="#top">
+        <img src="assets/zone-128.png" alt="" width="22" height="22" />
+        INZONE
+      </a>
+      <div class="nav-links">
+        <a href="#features">Features</a>
+        <a href="#showcase">Screens</a>
+        <a href="#faq">Questions</a>
+        <a href="https://github.com/Falcoraxyz/INZONE">GitHub</a>
+      </div>
+      <a class="btn btn-sm" href="https://github.com/Falcoraxyz/INZONE/releases/download/v0.1.0/INZONE-Setup-0.1.0.exe">Download</a>
+    </nav>
+  </div>
+
+  <main id="main">
+    <div class="wrap" id="top">
+      <header class="hero">
+        <span class="kicker">Open source · Windows 10 and 11</span>
+        <h1 class="h1">A quiet browser for Windows.</h1>
+        <p class="body">
+          One field, a column of tabs, and the page. INZONE is built in Rust on
+          WebView2, the engine already on your PC, so there is no second browser
+          inside it.
+        </p>
+        <div class="hero-actions">
+          <a class="btn" href="https://github.com/Falcoraxyz/INZONE/releases/download/v0.1.0/INZONE-Setup-0.1.0.exe">
+            Download for Windows
+          </a>
+          <span class="caption">Free · MIT licensed · 17 MB</span>
+        </div>
+        <div class="proof">
+          <span>Workspaces and panes</span>
+          <span>Brave's adblock engine</span>
+          <span>English and Indonesian</span>
+        </div>
+
+        <div class="window rise">
+          <div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span style="margin-left: 8px">inzone · a tour</span></div>
+          <video src="assets/showcase.mp4" poster="assets/inzone-home.png" autoplay muted loop playsinline aria-label="A short tour of INZONE: the home page, folding the column, the command palette and settings"></video>
+        </div>
+      </header>
+    </div>
+
+    <section id="features">
+      <div class="wrap">
+        <div class="section-head rise">
+          <span class="kicker">What it does</span>
+          <h2 class="h2">Everything a browser needs. Nothing it doesn't.</h2>
+          <p class="body">Tabs, workspaces, panes and windows done plainly, with the page always in front.</p>
+        </div>
+        <div class="grid-2">
+          <article class="card rise">
+            <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></div>
+            <h3 class="h3">Tabs that stay out of the way</h3>
+            <p class="body">Workspaces, tab groups inside groups, up to four panes in one tab, and as many windows as you need. The whole session comes back after a restart.</p>
+          </article>
+          <article class="card rise">
+            <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h2M10 10h2M14 10h2M18 10h0M6 14h12"/></svg></div>
+            <h3 class="h3">Keyboard first, mouse optional</h3>
+            <p class="body">One field for addresses and open tabs, a command palette behind <span class="mono">&gt;</span>, and a tmux style prefix key. Every shortcut can be rebound.</p>
+          </article>
+          <article class="card rise">
+            <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg></div>
+            <h3 class="h3">Quiet by default</h3>
+            <p class="body">No telemetry, no account. Ads and trackers are refused at the network level by Brave's adblock engine, and filter lists update only when you ask.</p>
+          </article>
+          <article class="card rise">
+            <div class="icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4M5 5l3 3M16 16l3 3M19 5l-3 3M8 16l-3 3"/></svg></div>
+            <h3 class="h3">Agent ready, with your consent</h3>
+            <p class="body">A local MCP bridge lets a coding agent read pages and act. Anything that touches a tab or a page asks Allow or Deny in the window first.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="tagline" aria-label="INZONE in one line">
+      <div class="wrap">
+        <h2 class="h2" id="tagline">Nothing between you and the page.</h2>
+      </div>
+    </section>
+
+    <section id="showcase">
+      <div class="wrap">
+        <div class="section-head rise">
+          <span class="kicker">A look inside</span>
+          <h2 class="h2">The column, the field, the page.</h2>
+          <p class="body">Dark by default, in the app's own colours. Settings lives in the same window, never on top of the page.</p>
+        </div>
+        <div class="grid-2">
+          <figure class="rise">
+            <img src="assets/inzone-home.png" alt="INZONE's home page: the tab column on the left, the address field in the middle, the status line at the bottom" loading="lazy" />
+            <figcaption>New tab · one field, the column, the status line</figcaption>
+          </figure>
+          <figure class="rise">
+            <img src="assets/inzone-settings.png" alt="INZONE's settings: appearance with theme, language and reading options, search, privacy" loading="lazy" />
+            <figcaption>Settings · theme, language, reading, search, privacy</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <div class="wrap">
+        <div class="section-head rise">
+          <span class="kicker">Getting it</span>
+          <h2 class="h2">Three steps, no admin.</h2>
+        </div>
+        <div class="grid-3">
+          <div class="step rise">
+            <span class="n">1</span>
+            <h3 class="h3">Download the installer</h3>
+            <p class="body">INZONE-Setup-0.1.0.exe, about 17 MB, from the releases page.</p>
+          </div>
+          <div class="step rise">
+            <span class="n">2</span>
+            <h3 class="h3">Run it</h3>
+            <p class="body">It installs for your user with a Start menu entry and an uninstaller. No admin rights.</p>
+          </div>
+          <div class="step rise">
+            <span class="n">3</span>
+            <h3 class="h3">Type an address</h3>
+            <p class="body">Or a few words. Ctrl+K finds an open tab, and <span class="mono">&gt;</span> opens the command palette.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="faq">
+      <div class="wrap faq">
+        <div class="section-head rise">
+          <span class="kicker">Questions</span>
+          <h2 class="h2">Before you switch.</h2>
+        </div>
+        <details class="rise">
+          <summary>Is INZONE free? <span class="plus" aria-hidden="true"></span></summary>
+          <p class="body">Yes. It is MIT licensed and the source is on GitHub, so you can read it, build it or change it.</p>
+        </details>
+        <details class="rise">
+          <summary>Does it send anything to a server? <span class="plus" aria-hidden="true"></span></summary>
+          <p class="body">No telemetry and no account. It only checks for updates when INZONE_UPDATE_URL is set, and that points at this site's update.json.</p>
+        </details>
+        <details class="rise">
+          <summary>Which Windows versions does it run on? <span class="plus" aria-hidden="true"></span></summary>
+          <p class="body">Windows 10 and 11. It uses WebView2, the Edge engine already installed on most PCs, and the installer says so if it is missing.</p>
+        </details>
+        <details class="rise">
+          <summary>Can I use Chrome extensions? <span class="plus" aria-hidden="true"></span></summary>
+          <p class="body">Unpacked extensions from a folder, and extensions from the Chrome Web Store, whose signature is checked before anything is installed.</p>
+        </details>
+        <details class="rise">
+          <summary>Does it block YouTube ads? <span class="plus" aria-hidden="true"></span></summary>
+          <p class="body">Ad blocking runs on Brave's adblock engine with Brave's and uBlock Origin's lists, and the YouTube player's own ads are skipped too. The shield in the status line can pause one site.</p>
+        </details>
+        <details class="rise">
+          <summary>What languages does the interface have? <span class="plus" aria-hidden="true"></span></summary>
+          <p class="body">English and Indonesian, chosen in Settings. Everything untranslated falls back to English.</p>
+        </details>
+        <details class="rise">
+          <summary>Can a coding agent use it? <span class="plus" aria-hidden="true"></span></summary>
+          <p class="body">Through a local MCP bridge (inzone.exe --mcp). Every action that touches a tab or a page asks Allow or Deny in the window, and the whole thing can be turned off in Settings.</p>
+        </details>
+        <details class="rise">
+          <summary>How do updates work? <span class="plus" aria-hidden="true"></span></summary>
+          <p class="body">The updater reads a manifest at INZONE_UPDATE_URL. For this site that is <a class="mono" style="color: var(--accent)" href="update.json">update.json</a>, served by GitHub Pages, with the installer as a release asset.</p>
+        </details>
+      </div>
+    </section>
+
+    <section>
+      <div class="wrap">
+        <div class="final rise">
+          <span class="kicker">Try it</span>
+          <h2 class="h2" style="margin-top: 16px">A browser that leaves you alone.</h2>
+          <p class="body">Windows 10 or 11, about 17 MB, no account.</p>
+          <a class="btn" href="https://github.com/Falcoraxyz/INZONE/releases/download/v0.1.0/INZONE-Setup-0.1.0.exe">Download for Windows</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap foot">
+      <span class="caption">INZONE 0.1.0 · Built by Falcoraxyz · Upstream Search by Office Commun</span>
+      <div class="foot-links">
+        <a href="https://github.com/Falcoraxyz/INZONE">GitHub</a>
+        <a href="update.json">Update manifest</a>
+        <a href="https://github.com/Falcoraxyz/INZONE/blob/main/LICENSE">MIT license</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+      // Section reveals: once, via IntersectionObserver.
+      const rises = document.querySelectorAll('.rise');
+      if (reduce || !('IntersectionObserver' in window)) {
+        rises.forEach((el) => el.classList.add('on'));
+      } else {
+        const io = new IntersectionObserver((entries) => {
+          for (const entry of entries) {
+            if (entry.isIntersecting) {
+              entry.target.classList.add('on');
+              io.unobserve(entry.target);
+            }
+          }
+        }, { threshold: 0.15 });
+        rises.forEach((el) => io.observe(el));
+      }
+
+      // The tagline: each word fades in as it crosses into view.
+      const tagline = document.getElementById('tagline');
+      if (tagline) {
+        const words = tagline.textContent.trim().split(/\s+/);
+        tagline.textContent = '';
+        const spans = words.map((word, index) => {
+          const span = document.createElement('span');
+          span.className = 'word';
+          span.textContent = word + (index < words.length - 1 ? ' ' : '');
+          tagline.appendChild(span);
+          return span;
+        });
+        if (reduce || !('IntersectionObserver' in window)) {
+          spans.forEach((s) => s.classList.add('on'));
+        } else {
+          const io = new IntersectionObserver((entries) => {
+            for (const entry of entries) {
+              if (entry.isIntersecting) {
+                entry.target.classList.add('on');
+                io.unobserve(entry.target);
+              }
+            }
+          }, { threshold: 0.6 });
+          spans.forEach((s) => io.observe(s));
+        }
+      }
+    })();
+  </script>
+</body>
+</html>
