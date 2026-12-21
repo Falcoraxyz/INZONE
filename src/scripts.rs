@@ -651,6 +651,61 @@ pub fn music_bridge_script() -> String {
       return true;
     }
   };
+  // A small INZONE player card over the page, for watching while you listen.
+  let card = null, cardRaf = null;
+  const syncCard = () => {
+    if (!card) return;
+    const v = video();
+    if (!v) return;
+    const rate = card.querySelector('[data-rate]');
+    const play = card.querySelector('[data-play]');
+    if (rate) rate.textContent = v.playbackRate + '×';
+    if (play) play.textContent = v.paused ? 'play' : 'pause';
+  };
+  const cardLoop = () => {
+    cardRaf = requestAnimationFrame(cardLoop);
+    const canvas = card && card.querySelector('canvas');
+    if (!canvas || !analyser || !data) return;
+    analyser.getByteFrequencyData(data);
+    const g = canvas.getContext('2d');
+    const w = canvas.width, h = canvas.height;
+    g.clearRect(0, 0, w, h);
+    const n = 48, slot = w / n;
+    g.fillStyle = 'rgba(137,180,250,.85)';
+    for (let i = 0; i < n; i++) {
+      const v = Math.pow(data[i] / 255, 0.8);
+      const bh = Math.max(1, v * (h - 6));
+      g.fillRect(i * slot + 1, h - 3 - bh, Math.max(1, slot - 2), bh);
+    }
+    syncCard();
+  };
+  const buildCard = () => {
+    if (card) return card;
+    card = document.createElement('div');
+    card.style.cssText = 'position:fixed;right:16px;bottom:16px;width:288px;z-index:2147483647;background:#181825;border:1px solid #313244;border-radius:12px;padding:12px;color:#cdd6f4;font:12px/1.4 "Segoe UI",system-ui,sans-serif;box-shadow:0 12px 32px rgba(0,0,0,.5)';
+    const button = 'flex:1;background:#313244;border:0;border-radius:6px;color:#cdd6f4;padding:5px 0;cursor:pointer;font:11px/1.2 "Segoe UI",sans-serif';
+    card.innerHTML =
+      '<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">' +
+        '<span style="font-weight:600;letter-spacing:1.5px">INZONE</span>' +
+        '<span style="color:#6c7086;flex:1;font-family:Consolas,monospace;font-size:11px">music</span>' +
+        '<button data-close style="all:unset;cursor:pointer;color:#6c7086;padding:2px 6px">×</button>' +
+      '</div>' +
+      '<canvas width="264" height="64" style="display:block;width:100%;background:#11111b;border-radius:8px"></canvas>' +
+      '<div style="display:flex;gap:6px;margin-top:8px">' +
+        '<button data-play style="' + button + '">pause</button>' +
+        '<button data-rate style="' + button + '">1×</button>' +
+        '<button data-down style="' + button + '">−</button>' +
+        '<button data-up style="' + button + '">+</button>' +
+      '</div>';
+    document.documentElement.appendChild(card);
+    const q = (s) => card.querySelector(s);
+    q('[data-close]').onclick = () => window.__searchMusic.card(false);
+    q('[data-play]').onclick = () => window.__searchMusic.toggle();
+    q('[data-rate]').onclick = () => { const v = video(); if (v) window.__searchMusic.rate(v.playbackRate + 0.25); };
+    q('[data-down]').onclick = () => { const v = video(); if (v) window.__searchMusic.volume(v.volume - 0.1); };
+    q('[data-up]').onclick = () => { const v = video(); if (v) window.__searchMusic.volume(v.volume + 0.1); };
+    return card;
+  };
   window.__searchMusic = {
     on(on) {
       if (timer) { clearInterval(timer); timer = null; }
@@ -662,6 +717,21 @@ pub fn music_bridge_script() -> String {
         analyser.getByteFrequencyData(data);
         send({ type: 'music', bars: Array.prototype.slice.call(data, 0, 48) });
       }, 110);
+    },
+    card(on) {
+      try {
+        if (!on) {
+          if (card) { card.remove(); card = null; }
+          if (cardRaf) { cancelAnimationFrame(cardRaf); cardRaf = null; }
+          send({ type: 'music-card', on: false });
+          return;
+        }
+        hook();
+        buildCard();
+        syncCard();
+        if (!cardRaf) cardLoop();
+        send({ type: 'music-card', on: true });
+      } catch (e) { send({ type: 'music-error', error: 'card: ' + e }); }
     },
     state() {
       const v = video();
@@ -696,6 +766,14 @@ pub fn music_bridge_script() -> String {
 pub fn music_on_script(on: bool) -> String {
     format!(
         "window.__searchMusic && window.__searchMusic.on({});",
+        if on { "true" } else { "false" }
+    )
+}
+
+/// Show or hide the INZONE player card inside the page.
+pub fn music_card_script(on: bool) -> String {
+    format!(
+        "window.__searchMusic && window.__searchMusic.card({});",
         if on { "true" } else { "false" }
     )
 }
@@ -923,6 +1001,7 @@ mod tests {
             youtube_bootstrap_script(),
             music_bridge_script(),
             music_on_script(true),
+            music_card_script(true),
             music_toggle_script(),
             music_rate_script(1.25),
             music_volume_script(0.5),

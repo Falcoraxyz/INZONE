@@ -138,6 +138,7 @@ pub enum PaletteAct {
     ReloadFilters,
     UpdateFilterLists,
     MusicView,
+    MusicCard,
     InstallExtension,
     UpdateExtensions,
     PrintPage,
@@ -183,6 +184,7 @@ pub fn palette_action(id: &str) -> Option<PaletteAct> {
         "reload-filters" => PaletteAct::ReloadFilters,
         "update-filter-lists" => PaletteAct::UpdateFilterLists,
         "music-view" => PaletteAct::MusicView,
+        "music-card" => PaletteAct::MusicCard,
         "install-extension" => PaletteAct::InstallExtension,
         "update-extensions" => PaletteAct::UpdateExtensions,
         "print-page" => PaletteAct::PrintPage,
@@ -648,6 +650,8 @@ pub enum UiEvent {
     /// What the player says it is doing, in percent where it has a scale.
     MusicState { paused: bool, rate_pct: u32, volume_pct: u32, muted: bool },
     MusicError(String),
+    /// The in-page player card was shown or hidden.
+    MusicCard(bool),
 }
 
 #[derive(Default)]
@@ -1095,6 +1099,8 @@ pub struct App {
     pub music_paused: bool,
     pub music_rate: f32,
     pub music_volume: f32,
+    /// Whether the INZONE player card is shown inside the page.
+    pub music_card_on: bool,
 
     /// Calls from an agent, answered on a frame, and one waiting for a nod.
     pub control_rx: Option<std::sync::mpsc::Receiver<ControlCall>>,
@@ -1447,6 +1453,7 @@ impl App {
             music_paused: false,
             music_rate: 1.0,
             music_volume: 1.0,
+            music_card_on: false,
             control_rx: None,
             pending_consent: None,
             update: None,
@@ -2345,7 +2352,18 @@ impl App {
                 self.music_rate = rate_pct as f32 / 100.0;
                 self.music_volume = if muted { 0.0 } else { volume_pct as f32 / 100.0 };
             }
-            UiEvent::MusicError(err) => self.music_error = Some(err),
+            UiEvent::MusicError(err) => {
+                self.toast(format!("{}: {err}", crate::i18n::tr("Music")), Icon::Warning);
+                self.music_error = Some(err);
+            }
+            UiEvent::MusicCard(on) => self.toast(
+                if on {
+                    crate::i18n::tr("Music card shown")
+                } else {
+                    crate::i18n::tr("Music card hidden")
+                },
+                Icon::Check,
+            ),
         }
     }
 
@@ -5078,6 +5096,7 @@ impl App {
             }
             PaletteAct::UpdateFilterLists => self.update_filter_lists(ctx),
             PaletteAct::MusicView => self.toggle_music_view(ctx),
+            PaletteAct::MusicCard => self.toggle_music_card(ctx),
             PaletteAct::InstallExtension => self.install_extension_from_link(ctx),            PaletteAct::UpdateExtensions => self.update_extensions(ctx),
             PaletteAct::PrintPage => self.print_page(ctx),
             PaletteAct::ToggleFullscreen => self.toggle_fullscreen(ctx),
@@ -6119,6 +6138,10 @@ fn handle_ipc(pane_id: u64, body: &str, bus: &Rc<RefCell<Bus>>, ctx: &egui::Cont
                 .to_string();
             push_event(bus, ctx, UiEvent::MusicError(error));
         }
+        "music-card" => {
+            let on = value.get("on").and_then(|v| v.as_bool()).unwrap_or(false);
+            push_event(bus, ctx, UiEvent::MusicCard(on));
+        }
         _ => {}
     }
 }
@@ -6179,9 +6202,13 @@ impl App {
             self.music_error = None;
             self.music_history.clear();
             if let Some(wv) = self.tabs[self.active].webview() {
-                let _ = wv.evaluate_script(&scripts::music_bridge_script());
-                let _ = wv.evaluate_script(&scripts::music_on_script(true));
-                let _ = wv.evaluate_script(&scripts::music_state_script());
+                let script = format!(
+                    "{}\n{}\n{}",
+                    scripts::music_bridge_script(),
+                    scripts::music_on_script(true),
+                    scripts::music_state_script()
+                );
+                let _ = wv.evaluate_script(&script);
             }
         }
         self.pending_focus_webview = true;
@@ -6214,6 +6241,21 @@ impl App {
         if let Some(wv) = self.music_webview() {
             let _ = wv.evaluate_script(&scripts::music_volume_script(self.music_volume));
         }
+    }
+
+    /// Show or hide the INZONE player card inside the page.
+    pub fn toggle_music_card(&mut self, ctx: &egui::Context) {
+        self.music_card_on = !self.music_card_on;
+        if let Some(wv) = self.tabs[self.active].webview() {
+            // The bridge and the command in one script: one can't race the other.
+            let script = format!(
+                "{}\n{}",
+                scripts::music_bridge_script(),
+                scripts::music_card_script(self.music_card_on)
+            );
+            let _ = wv.evaluate_script(&script);
+        }
+        ctx.request_repaint();
     }
 
     pub fn close_focused_pane(&mut self, ctx: &egui::Context) {        match self.tabs[self.active].close_focused() {
