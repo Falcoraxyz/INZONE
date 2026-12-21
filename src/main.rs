@@ -13,6 +13,7 @@ mod filters;
 mod i18n;
 mod keys;
 mod logic;
+mod motion;
 mod net;
 mod netblock;
 mod scripts;

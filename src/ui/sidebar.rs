@@ -650,6 +650,9 @@ pub fn draw(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
 /// free popup: a popup reaching over the page would be covered by the native
 /// webview.
 fn draw_context_menu(app: &mut App, ui: &mut Ui, side: Rect, pal: &Palette) {
+    // The value is advanced even when closed, so each opening fades in.
+    let open = app.context_menu.is_some();
+    let t = crate::motion::eased(ui.ctx(), "menu_fade", open, crate::motion::FAST);
     let Some(menu) = app.context_menu else {
         return;
     };
@@ -706,6 +709,7 @@ fn draw_context_menu(app: &mut App, ui: &mut Ui, side: Rect, pal: &Palette) {
                 .show(ui, |ui| {
                     ui.set_width(w - 12.0);
                     ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.set_opacity(t);
                     for (act, label, keys) in &rows {
                         let (r, resp) =
                             ui.allocate_exact_size(vec2(w - 12.0, row_h), Sense::click());
@@ -1482,9 +1486,18 @@ fn draw_toast(app: &mut App, ui: &mut Ui, rect: Rect, bottom_bar_top: f32, pal: 
     let Some(toast) = app.toast.clone() else {
         return;
     };
+    // It fades in and out rather than appearing and vanishing.
+    let age = toast.born.elapsed().as_secs_f32();
+    let left = toast
+        .until
+        .saturating_duration_since(std::time::Instant::now())
+        .as_secs_f32();
+    let alpha = crate::motion::toast_alpha(age, left);
+    let ink = pal.ink.gamma_multiply(alpha);
+    let on_ink = pal.on_ink.gamma_multiply(alpha);
     let font = FontId::new(12.0, FontFamily::Proportional);
     let max_text_w = rect.width() - 20.0 - 34.0;
-    let lines = widgets::wrap_text(ui.painter(), &toast.text, &font, pal.on_ink, max_text_w);
+    let lines = widgets::wrap_text(ui.painter(), &toast.text, &font, on_ink, max_text_w);
     let lines = if lines.is_empty() {
         vec![String::new()]
     } else {
@@ -1498,13 +1511,13 @@ fn draw_toast(app: &mut App, ui: &mut Ui, rect: Rect, bottom_bar_top: f32, pal: 
     );
     let hit = widgets::hit_button(ui, toast_rect, "toast", true);
     ui.painter()
-        .rect_filled(toast_rect, CornerRadius::same(10), pal.ink);
+        .rect_filled(toast_rect, CornerRadius::same(10), ink);
     widgets::draw_icon(
         ui.painter(),
         pos2(toast_rect.left() + 18.0, toast_rect.top() + 18.0),
         14.0,
         toast.icon,
-        pal.on_ink,
+        on_ink,
     );
     let mut ty = toast_rect.top() + 10.0 + line_h * 0.5;
     for line in &lines {
@@ -1513,7 +1526,7 @@ fn draw_toast(app: &mut App, ui: &mut Ui, rect: Rect, bottom_bar_top: f32, pal: 
             Align2::LEFT_CENTER,
             line,
             font.clone(),
-            pal.on_ink,
+            on_ink,
         );
         ty += line_h;
     }

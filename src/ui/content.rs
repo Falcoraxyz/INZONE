@@ -23,16 +23,30 @@ const FIND_BAR_H: f32 = 48.0;
 const HIDE_BAR_H: f32 = 48.0;
 
 pub fn draw(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) -> Option<Rect> {
-    if app.panel != Panel::None {
+    // Motion values advance every frame, open or closed, so the next opening
+    // starts from nothing.
+    let panel_open = app.panel != Panel::None;
+    let panel_t = crate::motion::eased(ui.ctx(), "panel_fade", panel_open, crate::motion::SLOW);
+    let drawer_open = app.field.open || app.field.tab_switch;
+    let _ = crate::motion::eased(ui.ctx(), "drawer_fade", drawer_open, crate::motion::BASE);
+    let strip_open = app.hide.active || app.find.open;
+    let strip_t = crate::motion::eased(ui.ctx(), "strip_fade", strip_open, crate::motion::BASE);
+
+    if panel_open {
+        ui.set_opacity(panel_t);
         panels::draw(app, ui, rect, pal);
+        ui.set_opacity(1.0);
         return None;
     }
 
     // The field, over a page, is a drawer on the ground: the native webview
     // always floats above egui, so anything that overlaps it is drawn with the
     // webview out of the way for that frame.
-    if app.field.open || app.field.tab_switch {
+    if drawer_open {
+        let t = crate::motion::eased(ui.ctx(), "drawer_fade", true, crate::motion::BASE);
+        ui.set_opacity(t);
         draw_field_drawer(app, ui, rect, pal);
+        ui.set_opacity(1.0);
         return None;
     }
 
@@ -41,9 +55,13 @@ pub fn draw(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) -> Option<Rec
         top_extra += draw_consent_strip(app, ui, rect, pal);
     }
     if app.hide.active {
+        ui.set_opacity(strip_t);
         top_extra += draw_hide_strip(app, ui, rect.translate(vec2(0.0, top_extra)), pal);
+        ui.set_opacity(1.0);
     } else if app.find.open {
+        ui.set_opacity(strip_t);
         top_extra += draw_find_strip(app, ui, rect.translate(vec2(0.0, top_extra)), pal);
+        ui.set_opacity(1.0);
     }
     if top_extra > 0.0 {
         widgets::hairline_h(

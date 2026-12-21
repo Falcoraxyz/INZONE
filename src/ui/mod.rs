@@ -42,12 +42,7 @@ pub fn render(app: &mut App, ui: &mut Ui) -> Option<Rect> {
     } else {
         SIDEBAR_W.min(upper.width() * 0.46)
     };
-    let t = ui.ctx().animate_bool_with_time_and_easing(
-        egui::Id::unique("sidebar_fold"),
-        open,
-        0.16,
-        egui::emath::easing::cubic_out,
-    );
+    let t = crate::motion::eased(ui.ctx(), "sidebar_fold", open, crate::motion::BASE);
     let (side_w, rail_h) = fold_metrics(t, full_side_w);
 
     if rail_h > 0.5 {

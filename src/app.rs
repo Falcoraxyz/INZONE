@@ -756,6 +756,7 @@ pub fn push_event(bus: &Rc<RefCell<Bus>>, ctx: &egui::Context, event: UiEvent) {
 pub struct Toast {
     pub text: String,
     pub icon: Icon,
+    pub born: Instant,
     pub until: Instant,
 }
 
@@ -1503,10 +1504,12 @@ impl App {
     }
 
     pub fn toast(&mut self, text: impl Into<String>, icon: Icon) {
+        let now = Instant::now();
         self.toast = Some(Toast {
             text: text.into(),
             icon,
-            until: Instant::now() + Duration::from_secs(4),
+            born: now,
+            until: now + Duration::from_secs(4),
         });
     }
 
@@ -2779,12 +2782,31 @@ impl App {
         }
         self.web_shown = keep;
 
+        // Pages glide to their new cells when a split opens or closes; while a
+        // divider is being dragged they follow the pointer exactly.
+        let dragging = ctx.input(|i| i.pointer.primary_down());
+        let dt = ctx.input(|i| i.stable_dt).clamp(0.001, 0.05);
         for (pane_id, rect) in desired {
             let Some((tab_idx, pane_idx)) = self.pane_position(pane_id) else {
                 continue;
             };
             let Some(wv) = &self.tabs[tab_idx].panes[pane_idx].webview else {
                 continue;
+            };
+            let previous = self
+                .web_shown
+                .iter()
+                .find(|(id, _)| *id == pane_id)
+                .map(|(_, r)| *r);
+            let place = match previous {
+                Some(prev) if prev != rect && !dragging => {
+                    let (next, moving) = crate::motion::approach(prev, rect, dt);
+                    if moving {
+                        ctx.request_repaint();
+                    }
+                    next
+                }
+                _ => rect,
             };
             let already = self
                 .web_shown
@@ -2793,15 +2815,30 @@ impl App {
             if already {
                 continue;
             }
-            let _ = wv.set_bounds(wv_rect(rect));
+            let _ = wv.set_bounds(wv_rect(place));
             let _ = wv.set_visible(true);
             self.web_shown.retain(|(id, _)| *id != pane_id);
-            self.web_shown.push((pane_id, rect));
+            self.web_shown.push((pane_id, place));
         }
 
         if self.pending_focus_webview {
             self.pending_focus_webview = false;
             ctx.send_viewport_cmd(ViewportCommand::Focus);
+            // When egui has something to type into (the field, a strip, a
+            // panel), the keyboard belongs to it, not to the page.
+            let egui_wants_keys = self.field.open
+                || self.field.tab_switch
+                || self.panel != Panel::None
+                || self.find.open
+                || self.hide.active;
+            if egui_wants_keys {
+                for pane in &self.tabs[self.active].panes {
+                    if let Some(wv) = &pane.webview {
+                        let _ = wv.focus_parent();
+                    }
+                }
+                return;
+            }
             // The page in front gets the keyboard; when the pane is blank it
             // is egui's, so every page must let go of it first (a WebView2
             // keeps the focus otherwise, and typing lands in the old pane).
@@ -3272,9 +3309,12 @@ impl App {
         self.field.last_mode = None;
         self.field.suggestions.clear();
         self.repaint.send_viewport_cmd(ViewportCommand::Focus);
-        if blank {
-            ctx.memory_mut(|m| m.request_focus(egui::Id::unique("search_field_input")));
+        // The page holds the keyboard after a click or a load; it must let go
+        // or the field only blinks and typing stays in the page.
+        if let Some(wv) = self.tabs[self.active].webview() {
+            let _ = wv.focus_parent();
         }
+        ctx.memory_mut(|m| m.request_focus(egui::Id::unique("search_field_input")));
     }
 
     pub fn after_field_text_changed(&mut self) {
@@ -6642,6 +6682,17 @@ impl App {
         let mut delay = Duration::from_millis(250);
         if self.tabs.iter().any(|t| t.panes.iter().any(|p| p.loading)) || self.hide.active {
             delay = Duration::from_millis(80);
+        }
+        // A toast's fade needs frames while it is fading, not for its whole life.
+        if let Some(toast) = &self.toast {
+            let age = toast.born.elapsed().as_secs_f32();
+            let left = toast
+                .until
+                .saturating_duration_since(std::time::Instant::now())
+                .as_secs_f32();
+            if age < 0.15 || left < 0.25 {
+                delay = Duration::from_millis(33);
+            }
         }
         ctx.request_repaint_after(delay);
     }
