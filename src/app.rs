@@ -1170,7 +1170,16 @@ impl App {
         let filters = Arc::new(crate::filters::load_folder(&store.filters_dir));
         let mut history = store.load_history();
         history.sort_by_key(|h| h.visited_at);
-        let downloads = store.load_downloads();
+        // A download cannot survive a restart: whatever was still running is
+        // over, and saying so is better than a row that never finishes.
+        let mut downloads = store.load_downloads();
+        for d in &mut downloads {
+            if !d.finished {
+                d.finished = true;
+                d.success = false;
+                d.paused = false;
+            }
+        }
         let hidden_rules = store.load_hidden();
         let session = if prefs.restore_session {
             store.load_session()
@@ -3683,6 +3692,15 @@ impl App {
         // On a narrow window, picking a tab goes back to the page.
         if self.is_compact(ctx) {
             self.compact_open = false;
+        }
+        // A music screen belongs to its tab; going elsewhere puts its page back.
+        if self
+            .music_view
+            .and_then(|id| self.pane_position(id))
+            .map(|(tab, _)| tab != idx)
+            .unwrap_or(false)
+        {
+            self.close_music_view();
         }
         // A tab summoned out of a collapsed group brings the group open.
         if let Some(gid) = self.tabs[idx].group {
@@ -6289,46 +6307,49 @@ impl App {
         ctx.request_repaint();
     }
 
-    /// Show the focused pane as a music screen, or put its page back.
+    /// Show the focused pane as a music screen, or put its page back. One is
+    /// open at a time: asking again closes it wherever it is.
     pub fn toggle_music_view(&mut self, ctx: &egui::Context) {
+        if self.music_view.is_some() {
+            self.close_music_view();
+            ctx.request_repaint();
+            return;
+        }
+        if self.tabs[self.active].focused().webview.is_none() {
+            self.toast(crate::i18n::tr("Open a page first"), Icon::Warning);
+            return;
+        }
         let pane = self.tabs[self.active].focused().id;
-        if self.music_view == Some(pane) {
-            self.music_view = None;
-            self.music_history.clear();
-            self.music_bars.clear();
-            if let Some(wv) = self.tabs[self.active].webview() {
-                let _ = wv.evaluate_script(&scripts::music_on_script(false));
-            }
-        } else {
-            if self.tabs[self.active].focused().webview.is_none() {
-                self.toast(crate::i18n::tr("Open a page first"), Icon::Warning);
-                return;
-            }
-            // A pane that was on screen stops its stream.
-            if let Some(old) = self.music_view {
-                if old != pane {
-                    if let Some((ti, pi)) = self.pane_position(old) {
-                        if let Some(wv) = &self.tabs[ti].panes[pi].webview {
-                            let _ = wv.evaluate_script(&scripts::music_on_script(false));
-                        }
-                    }
-                }
-            }
-            self.music_view = Some(pane);
-            self.music_error = None;
-            self.music_history.clear();
-            if let Some(wv) = self.tabs[self.active].webview() {
-                let script = format!(
-                    "{}\n{}\n{}",
-                    scripts::music_bridge_script(),
-                    scripts::music_on_script(true),
-                    scripts::music_state_script()
-                );
-                let _ = wv.evaluate_script(&script);
-            }
+        self.music_view = Some(pane);
+        self.music_error = None;
+        self.music_history.clear();
+        if let Some(wv) = self.tabs[self.active].webview() {
+            let script = format!(
+                "{}\n{}\n{}",
+                scripts::music_bridge_script(),
+                scripts::music_on_script(true),
+                scripts::music_state_script()
+            );
+            let _ = wv.evaluate_script(&script);
         }
         self.pending_focus_webview = true;
         ctx.request_repaint();
+    }
+
+    /// Put the page back: stop the sound stream, forget the graph.
+    fn close_music_view(&mut self) {
+        let Some(open) = self.music_view.take() else {
+            return;
+        };
+        self.music_history.clear();
+        self.music_bars.clear();
+        self.music_error = None;
+        if let Some((tab, pane)) = self.pane_position(open) {
+            if let Some(wv) = &self.tabs[tab].panes[pane].webview {
+                let _ = wv.evaluate_script(&scripts::music_on_script(false));
+            }
+        }
+        self.pending_focus_webview = true;
     }
 
     /// The webview of the pane on the music screen.
