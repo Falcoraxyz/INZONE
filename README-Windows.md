@@ -67,6 +67,10 @@ page scripts.
   translated phrase by phrase, and anything not translated yet stays in
   English.
 - **A prefix key**, like tmux: `Ctrl+B` then a key.
+- **A music screen**: with a video or music playing, `Ctrl+B` then `m` turns
+  its pane into an INZONE player - the sound's spectrum as a line, with
+  play/pause, speed and volume working on the page's own player. `m` again
+  puts the page back.
 - **A command palette**: type `>` in the field for every command, or `Ctrl+K`
   to switch tabs.
 - **Private tabs** (`Ctrl+Shift+N`) use an isolated WebView2 profile and are
