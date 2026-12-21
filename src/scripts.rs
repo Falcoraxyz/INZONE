@@ -794,6 +794,55 @@ pub fn music_state_script() -> String {
     "window.__searchMusic && window.__searchMusic.state();".to_string()
 }
 
+/// WebMCP: the `navigator.modelContext` a page uses to offer its tools to an
+/// agent. Installed in every page; the tools are announced to the app, which
+/// hands them to the MCP server.
+pub fn webmcp_shim_script() -> String {
+    r##"(function(){
+  if (navigator.modelContext) return;
+  const tools = new Map();
+  const send = (m) => { try { window.chrome.webview.postMessage(JSON.stringify(m)); } catch (e) {} };
+  const publish = () => send({
+    type: 'webmcp-tools',
+    tools: Array.from(tools.values()).map((t) => ({
+      name: t.name,
+      description: t.description || '',
+      inputSchema: t.inputSchema || { type: 'object' },
+    })),
+  });
+  const check = (tool) => {
+    if (!tool || typeof tool.name !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(tool.name)) throw new TypeError('tool name must be 1-64 letters, digits, _ or -');
+    if (typeof tool.execute !== 'function') throw new TypeError('tool.execute must be a function');
+    return tool;
+  };
+  const api = {
+    provideContext(context) {
+      tools.clear();
+      for (const tool of (context && context.tools) || []) { const t = check(tool); tools.set(t.name, t); }
+      publish();
+    },
+    registerTool(tool) { const t = check(tool); tools.set(t.name, t); publish(); },
+    unregisterTool(name) { tools.delete(name); publish(); },
+  };
+  try { Object.defineProperty(navigator, 'modelContext', { value: api, configurable: true }); } catch (e) {}
+  window.__webmcp = {
+    run(id, name, argsJson) {
+      const done = (payload) => send(Object.assign({ type: 'webmcp-result', id: id }, payload));
+      const tool = tools.get(name);
+      if (!tool) { done({ ok: false, error: 'no such tool' }); return; }
+      let args = {};
+      try { args = JSON.parse(argsJson || '{}'); } catch (e) {}
+      const client = { requestUserInteraction: (fn) => Promise.resolve().then(fn) };
+      Promise.resolve(tool.execute(args, client)).then(
+        (result) => done({ ok: true, result: result === undefined ? null : result }),
+        (error) => done({ ok: false, error: String((error && error.message) || error) })
+      );
+    }
+  };
+})();"##
+    .to_string()
+}
+
 /// YouTube's player ads are not requests the filter engine can refuse: the
 /// player asks for them itself. This installs once per page and does what it
 /// can from outside - hides the ad shelves, clicks Skip, and runs the ad
@@ -1006,6 +1055,7 @@ mod tests {
             music_rate_script(1.25),
             music_volume_script(0.5),
             music_state_script(),
+            webmcp_shim_script(),
             float_video_script(),
 
             combos_script(&["ctrl+l".to_string()], "ctrl+shift+p"),

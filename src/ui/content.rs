@@ -606,6 +606,9 @@ fn draw_consent_strip(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) -> 
                 i18n::tr("the page"),
                 i18n::tr(if *down { "down" } else { "up" })
             ),
+            crate::control::Request::PageToolCall { name, .. } => {
+                format!("{} {name}", i18n::tr("run page tool"))
+            }
             _ => i18n::tr("read the page").to_string(),
         }
     };

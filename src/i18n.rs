@@ -346,6 +346,7 @@ const INDONESIAN: &[(&str, &str)] = &[
     ("Play or pause", "Putar atau jeda"),
     ("Playback speed", "Kecepatan putar"),
     ("Mute", "Bisukan"),
+    ("run page tool", "jalankan tool halaman"),
     ("Current tab", "Tab ini"),
     ("Switch to tab", "Pindah ke tab"),
     ("Open address", "Buka alamat"),

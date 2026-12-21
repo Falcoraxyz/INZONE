@@ -41,6 +41,11 @@ pub enum Request {
     TypeText { selector: String, text: String },
     /// Scroll the page by about a screen, down or up.
     ScrollPage { down: bool },
+    /// The tools the focused page registered through WebMCP
+    /// (`navigator.modelContext`).
+    PageTools,
+    /// Run one of the focused page's WebMCP tools.
+    PageToolCall { name: String, arguments: Value },
 }
 
 impl Request {
@@ -75,6 +80,21 @@ impl Request {
                 }
                 Ok(Request::TypeText { selector, text })
             }
+            Request::PageToolCall { name, arguments } => {
+                let name = name.trim().to_string();
+                if name.is_empty()
+                    || name.len() > 64
+                    || !name
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+                {
+                    return Err("a tool name is 1 to 64 letters, digits, _ or -".into());
+                }
+                if arguments.to_string().len() > 10_000 {
+                    return Err("arguments too long".into());
+                }
+                Ok(Request::PageToolCall { name, arguments })
+            }
             other => Ok(other),
         }
     }
@@ -100,6 +120,9 @@ pub fn consent_for(req: &Request) -> Consent {
         | Request::ClickElement { .. }
         | Request::TypeText { .. }
         | Request::ScrollPage { .. } => Consent::Ask,
+        // The tool list is metadata; running a tool acts on the page.
+        Request::PageTools => Consent::None,
+        Request::PageToolCall { .. } => Consent::Ask,
     }
 }
 
@@ -551,21 +574,51 @@ pub fn handle_mcp(
         )),
         "ping" => Some(rpc_result(id, json!({}))),
         "tools/list" => {
-            let tools: Vec<Value> = tool_defs()
+            let mut tools: Vec<Value> = tool_defs()
                 .into_iter()
                 .map(|t| {
                     json!({ "name": t.name, "description": t.description, "inputSchema": t.schema })
                 })
                 .collect();
+            // Whatever the page registered through WebMCP comes after our own.
+            let page = forward(Request::PageTools);
+            if page.ok {
+                if let Value::Array(items) = &page.data {
+                    for item in items {
+                        let name = item.get("name").and_then(Value::as_str).unwrap_or("");
+                        if name.is_empty() {
+                            continue;
+                        }
+                        tools.push(json!({
+                            "name": format!("page_{name}"),
+                            "description": item
+                                .get("description")
+                                .and_then(Value::as_str)
+                                .unwrap_or("A tool the page provides."),
+                            "inputSchema": item
+                                .get("inputSchema")
+                                .cloned()
+                                .unwrap_or(json!({ "type": "object" })),
+                        }));
+                    }
+                }
+            }
             Some(rpc_result(id, json!({ "tools": tools })))
         }
         "tools/call" => {
             let params = message.get("params").cloned().unwrap_or(Value::Null);
             let name = params.get("name").and_then(|n| n.as_str()).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
-            let outcome = request_from_tool(name, &args)
-                .and_then(|req| req.validated())
-                .map(|req| forward(req));
+            let outcome = if let Some(page_name) = name.strip_prefix("page_") {
+                Ok(Request::PageToolCall {
+                    name: page_name.to_string(),
+                    arguments: args.clone(),
+                })
+            } else {
+                request_from_tool(name, &args)
+            }
+            .and_then(|req| req.validated())
+            .map(|req| forward(req));
             match outcome {
                 Ok(response) => {
                     let text = if response.ok {
@@ -815,6 +868,9 @@ mod tests {
             calls.borrow_mut().push(req.clone());
             match req {
                 Request::ListTabs => Response::ok(json!([{ "id": 1 }])),
+                Request::PageTools => Response::ok(json!([
+                    { "name": "pick_seat", "description": "Pick a seat", "inputSchema": { "type": "object" } }
+                ])),
                 _ => Response::err("no"),
             }
         };
@@ -827,7 +883,9 @@ mod tests {
         assert!(handle_mcp(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }), &mut forward).is_none());
 
         let list = handle_mcp(&json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }), &mut forward).unwrap();
-        assert_eq!(list["result"]["tools"].as_array().unwrap().len(), tool_defs().len());
+        let listed = list["result"]["tools"].as_array().unwrap();
+        assert_eq!(listed.len(), tool_defs().len() + 1, "the page's tool is added");
+        assert_eq!(listed.last().unwrap()["name"], "page_pick_seat");
 
         let call = handle_mcp(
             &json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": { "name": "list_tabs", "arguments": {} } }),
@@ -836,7 +894,19 @@ mod tests {
         .unwrap();
         assert_eq!(call["result"]["isError"], false);
         assert!(call["result"]["content"][0]["text"].as_str().unwrap().contains("\"id\""));
-        assert_eq!(*calls.borrow(), vec![Request::ListTabs]);
+        assert_eq!(*calls.borrow(), vec![Request::PageTools, Request::ListTabs]);
+
+        // A page tool goes to the page, by its own name.
+        let page_call = handle_mcp(
+            &json!({ "jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": { "name": "page_pick_seat", "arguments": { "seat": "A1" } } }),
+            &mut forward,
+        )
+        .unwrap();
+        assert_eq!(page_call["result"]["isError"], true);
+        assert_eq!(
+            calls.borrow().last().unwrap(),
+            &Request::PageToolCall { name: "pick_seat".into(), arguments: json!({ "seat": "A1" }) }
+        );
 
         // A tool the browser refuses comes back as an error result.
         let refused = handle_mcp(
@@ -856,6 +926,6 @@ mod tests {
         assert_eq!(bad_tool["result"]["isError"], true);
         let bad_method = handle_mcp(&json!({ "jsonrpc": "2.0", "id": 6, "method": "resources/list" }), &mut forward).unwrap();
         assert_eq!(bad_method["error"]["code"], -32601);
-        assert_eq!(calls.borrow().len(), 2);
+        assert_eq!(calls.borrow().len(), 4);
     }
 }

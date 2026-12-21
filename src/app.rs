@@ -201,6 +201,16 @@ pub struct Suggestion {
     pub action: SuggestionAction,
 }
 
+/// A tool a page registered through WebMCP (`navigator.modelContext`).
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct PageTool {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default, rename = "inputSchema")]
+    pub schema: Value,
+}
+
 /// One page in a tab. A tab with several panes shows several pages at once,
 /// side by side, each with its own WebView2.
 pub struct Pane {
@@ -652,6 +662,10 @@ pub enum UiEvent {
     MusicError(String),
     /// The in-page player card was shown or hidden.
     MusicCard(bool),
+    /// A page's WebMCP tool list changed, as JSON.
+    PageTools { pane: u64, tools: String },
+    /// A page's WebMCP tool answered.
+    WebMcpResult { id: u64, ok: bool, result: String, error: String },
 }
 
 #[derive(Default)]
@@ -1105,6 +1119,12 @@ pub struct App {
     /// Calls from an agent, answered on a frame, and one waiting for a nod.
     pub control_rx: Option<std::sync::mpsc::Receiver<ControlCall>>,
     pub pending_consent: Option<ControlCall>,
+    /// The WebMCP tools of the page in front, and the pane they came from.
+    pub page_tools: Vec<PageTool>,
+    pub page_tools_pane: u64,
+    /// WebMCP calls waiting for their page's answer, by id.
+    pub webmcp_pending: HashMap<u64, std::sync::mpsc::Sender<control::Response>>,
+    pub webmcp_next: u64,
 
     /// A newer release, when one was found, and the checks in flight.
     pub update: Option<update::ReleaseInfo>,
@@ -1456,6 +1476,10 @@ impl App {
             music_card_on: false,
             control_rx: None,
             pending_consent: None,
+            page_tools: Vec::new(),
+            page_tools_pane: 0,
+            webmcp_pending: HashMap::new(),
+            webmcp_next: 1,
             update: None,
             update_rx: None,
             update_download_rx: None,
@@ -1857,6 +1881,27 @@ impl App {
                     reply.clone(),
                 );
             }
+            Request::PageTools => {
+                let front = self.tabs[self.active].focused().id;
+                let tools: Vec<serde_json::Value> = if self.page_tools_pane == front {
+                    self.page_tools
+                        .iter()
+                        .map(|t| {
+                            serde_json::json!({
+                                "name": t.name,
+                                "description": t.description,
+                                "inputSchema": t.schema,
+                            })
+                        })
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                Response::ok(serde_json::json!(tools))
+            }
+            Request::PageToolCall { name, arguments } => {
+                return self.webmcp_call(&name, &arguments, reply.clone());
+            }
         })
     }
 
@@ -1884,6 +1929,30 @@ impl App {
         } else {
             Some(control::Response::err("the page couldn't be asked"))
         }
+    }
+
+    /// Run one of the page's WebMCP tools. The page answers as a promise, so
+    /// the reply comes from the callback.
+    fn webmcp_call(
+        &mut self,
+        name: &str,
+        arguments: &serde_json::Value,
+        reply: std::sync::mpsc::Sender<control::Response>,
+    ) -> Option<control::Response> {
+        let Some(wv) = self.tabs[self.active].webview() else {
+            return Some(control::Response::err("no page is open"));
+        };
+        let id = self.webmcp_next;
+        self.webmcp_next += 1;
+        let name = serde_json::to_string(name).unwrap_or_else(|_| "\"\"".into());
+        let args = serde_json::to_string(&arguments.to_string()).unwrap_or_else(|_| "\"{}\"".into());
+        let script = format!("window.__webmcp && window.__webmcp.run({id}, {name}, {args})");
+        if wv.evaluate_script(&script).is_err() {
+            return Some(control::Response::err("the page couldn't be asked"));
+        }
+        // The page answers by message, so the reply goes from there.
+        self.webmcp_pending.insert(id, reply);
+        None
     }
 
     fn read_page(
@@ -2364,6 +2433,29 @@ impl App {
                 },
                 Icon::Check,
             ),
+            UiEvent::PageTools { pane, tools } => {
+                // Only the page in front matters to an agent.
+                if self.tabs[self.active].focused().id == pane {
+                    self.page_tools = serde_json::from_str::<Vec<PageTool>>(&tools).unwrap_or_default();
+                    self.page_tools_pane = pane;
+                }
+            }
+            UiEvent::WebMcpResult {
+                id,
+                ok,
+                result,
+                error,
+            } => {
+                if let Some(reply) = self.webmcp_pending.remove(&id) {
+                    let _ = reply.send(if ok {
+                        control::Response::ok(
+                            serde_json::from_str(&result).unwrap_or(serde_json::Value::Null),
+                        )
+                    } else {
+                        control::Response::err(error)
+                    });
+                }
+            }
         }
     }
 
@@ -2585,6 +2677,9 @@ impl App {
         // YouTube ad data must be pruned before the page's own code runs.
         initial.push('\n');
         initial.push_str(&scripts::youtube_bootstrap_script());
+        // WebMCP has to exist before the page asks for it.
+        initial.push('\n');
+        initial.push_str(&scripts::webmcp_shim_script());
         let wv_theme = self.wv_theme();
         let area = self.last_web_area.unwrap_or_else(|| self.initial_web_area());
         let bounds = wv_rect(area);
@@ -6141,6 +6236,27 @@ fn handle_ipc(pane_id: u64, body: &str, bus: &Rc<RefCell<Bus>>, ctx: &egui::Cont
         "music-card" => {
             let on = value.get("on").and_then(|v| v.as_bool()).unwrap_or(false);
             push_event(bus, ctx, UiEvent::MusicCard(on));
+        }
+        "webmcp-tools" => {
+            let tools = value
+                .get("tools")
+                .map(|t| t.to_string())
+                .unwrap_or_else(|| "[]".into());
+            push_event(bus, ctx, UiEvent::PageTools { pane: pane_id, tools });
+        }
+        "webmcp-result" => {
+            let id = value.get("id").and_then(|v| v.as_u64()).unwrap_or(0);
+            let ok = value.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+            let result = value
+                .get("result")
+                .map(|v| v.to_string())
+                .unwrap_or_else(|| "null".into());
+            let error = value
+                .get("error")
+                .and_then(|v| v.as_str())
+                .unwrap_or("the page tool failed")
+                .to_string();
+            push_event(bus, ctx, UiEvent::WebMcpResult { id, ok, result, error });
         }
         _ => {}
     }
