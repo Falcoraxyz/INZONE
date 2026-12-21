@@ -148,6 +148,8 @@ pub struct Prefs {
     pub user_agent: String,
     /// Keyboard changes by action id (see keys.rs): the combination chosen.
     pub shortcuts: std::collections::BTreeMap<String, String>,
+    /// The manifest address the updater reads. Empty turns checks off.
+    pub update_url: String,
     pub adblock: bool,
     pub restore_session: bool,
     pub sidebar_visible: bool,
@@ -171,6 +173,7 @@ impl Default for Prefs {
             proxy: String::new(),
             user_agent: String::new(),
             shortcuts: std::collections::BTreeMap::new(),
+            update_url: crate::update::DEFAULT_UPDATE_URL.to_string(),
             adblock: true,
             restore_session: true,
             sidebar_visible: true,

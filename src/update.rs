@@ -16,6 +16,10 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+/// Where this build checks for a newer one when nothing else is set:
+/// the manifest published with the project's GitHub Pages.
+pub const DEFAULT_UPDATE_URL: &str = "https://falcoraxyz.github.io/INZONE/update.json";
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct ReleaseInfo {

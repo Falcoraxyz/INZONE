@@ -2032,16 +2032,33 @@ fn draw_settings(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
                 }
             }
             {
-                let r = slot(ui, 40.0, inner_w, offset);
-                let btn =
-                    Rect::from_min_size(pos2(r.left() + 4.0, r.top() + 6.0), vec2(170.0, 26.0));
+                let r = slot(ui, 44.0, inner_w, offset);
+                let field_w = (inner_w * 0.52).min(360.0);
+                let field_rect =
+                    Rect::from_min_size(pos2(r.left() + 4.0, r.top() + 6.0), vec2(field_w, 26.0));
+                let id = egui::Id::unique("set_update_url");
+                let focused = ui.ctx().memory(|m| m.has_focus(id));
+                let _ = widgets::text_field_id(
+                    ui,
+                    id,
+                    field_rect,
+                    &mut app.update_url_text,
+                    "https://…/update.json",
+                    &look(pal),
+                    None,
+                    focused,
+                );
+                let btn = Rect::from_min_size(
+                    pos2(field_rect.right() + 8.0, r.top() + 6.0),
+                    vec2(150.0, 26.0),
+                );
                 if widgets::quiet_button(ui, btn, "check_updates", i18n::tr("Check for updates"), pal)
                     .clicked()
                 {
                     actions.push(SettingsAct::CheckUpdates);
                 }
             }
-            let _ = slot(ui, 56.0, inner_w, offset);
+            let _ = slot(ui, 52.0, inner_w, offset);
         });
 
     for act in actions {

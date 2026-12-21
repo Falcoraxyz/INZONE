@@ -410,7 +410,9 @@ fn draw_field_ui(
 }
 
 fn draw_home(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
-    let compact = rect.height() < 320.0 || rect.width() < 360.0;
+    // A split pane is often much narrower than the window: lay it out like a
+    // phone there, not like a desktop page squeezed.
+    let compact = rect.height() < 320.0 || rect.width() < 480.0;
     let w = (rect.width() - 40.0).clamp(200.0, 620.0);
     let x = rect.center().x - w * 0.5;
     let top = if compact {
