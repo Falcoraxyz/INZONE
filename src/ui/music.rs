@@ -86,29 +86,28 @@ pub fn draw(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
         Stroke::new(1.0, pal.hairline),
     );
     if app.music_bars.len() > 1 {
+        // Bars from the bottom up, one per band: low notes left, high right.
         let n = app.music_bars.len();
-        let points: Vec<eframe::egui::Pos2> = app
-            .music_bars
-            .iter()
-            .enumerate()
-            .map(|(i, b)| {
-                let x = graph.left() + 6.0 + (graph.width() - 12.0) * i as f32 / (n - 1) as f32;
-                let v = (*b as f32 / 255.0).powf(0.8);
-                pos2(x, graph.bottom() - 6.0 - v * (graph.height() - 12.0))
-            })
-            .collect();
-        let mut area = points.clone();
-        area.push(pos2(graph.right() - 6.0, graph.bottom() - 6.0));
-        area.push(pos2(graph.left() + 6.0, graph.bottom() - 6.0));
-        ui.painter().add(eframe::egui::Shape::convex_polygon(
-            area,
-            pal.accent.gamma_multiply(0.16),
-            Stroke::NONE,
-        ));
-        ui.painter().add(eframe::egui::Shape::line(
-            points,
-            Stroke::new(1.5, pal.accent),
-        ));
+        let span = graph.width() - 12.0;
+        let slot = span / n as f32;
+        let bar_w = (slot - 2.0).max(1.0);
+        for (i, b) in app.music_bars.iter().enumerate() {
+            let v = (*b as f32 / 255.0).powf(0.8);
+            let h = v * (graph.height() - 12.0);
+            if h < 0.5 {
+                continue;
+            }
+            let x = graph.left() + 6.0 + slot * i as f32;
+            let bar = Rect::from_min_max(
+                pos2(x, graph.bottom() - 6.0 - h),
+                pos2(x + bar_w, graph.bottom() - 6.0),
+            );
+            ui.painter().rect_filled(
+                bar,
+                eframe::egui::CornerRadius::same(2),
+                pal.accent.gamma_multiply(0.85),
+            );
+        }
     } else {
         ui.painter().text(
             graph.center(),
