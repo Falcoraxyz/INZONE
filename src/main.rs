@@ -46,10 +46,10 @@ fn main() -> eframe::Result {
         .with_decorations(false)
         .with_transparent(false)
         .with_inner_size([
-            prefs.window.width.clamp(680.0, 3840.0),
-            prefs.window.height.clamp(440.0, 2160.0),
+            prefs.window.width.clamp(360.0, 3840.0),
+            prefs.window.height.clamp(320.0, 2160.0),
         ])
-        .with_min_inner_size([680.0, 440.0]);
+        .with_min_inner_size([360.0, 320.0]);
     if let (Some(x), Some(y)) = (prefs.window.x, prefs.window.y) {
         viewport = viewport.with_position([x, y]);
     }

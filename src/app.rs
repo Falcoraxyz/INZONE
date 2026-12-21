@@ -35,6 +35,9 @@ pub const APP_NAME: &str = "INZONE";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const MAX_SUGGESTIONS: usize = 8;
 pub const HISTORY_LIMIT: usize = 5000;
+/// Below this width the window is laid out like a phone: the column folds
+/// to its rail and, when opened, takes the whole screen instead of a slice.
+pub const COMPACT_W: f32 = 640.0;
 /// Windows beside the main one, at most.
 pub const MAX_EXTRA_WINDOWS: usize = 4;
 
@@ -976,6 +979,9 @@ pub struct App {
     pub spaces: Vec<Space>,
     pub active_space: u64,
     pub next_space_id: u64,
+    /// In a narrow window the column opens as a full screen of its own; this
+    /// is that state, kept apart from the desktop preference.
+    pub compact_open: bool,
     /// Windows beside the main one, and their UI state by id while not drawn.
     pub extra_windows: Vec<ExtraWindow>,
     pub window_states: HashMap<u64, WindowState>,
@@ -1351,6 +1357,7 @@ impl App {
             spaces,
             active_space,
             next_space_id,
+            compact_open: false,
             extra_windows,
             window_states,
             drawing_window: 0,
@@ -2953,8 +2960,7 @@ impl App {
             && !self.find.open
             && !self.hide.active;
         if tab_free && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Tab)) {
-            let visible = self.prefs.sidebar_visible;
-            self.set_sidebar_visible(!visible, ctx);
+            self.toggle_column(ctx);
             return;
         }
 
@@ -3032,7 +3038,7 @@ impl App {
             Action::HideElement => self.start_hide_mode(ctx),
             Action::HiddenPanel => self.toggle_panel(Panel::HiddenHere, ctx),
             Action::ToggleSidebar => {
-                self.set_sidebar_visible(!self.prefs.sidebar_visible, ctx)
+                self.toggle_column(ctx)
             }
             Action::CopyAddress => self.copy_address(ctx),
             Action::PasteAndGo => self.paste_and_go(ctx),
@@ -3405,6 +3411,10 @@ impl App {
             return;
         }
         self.session_dirty = true;
+        // On a narrow window, picking a tab goes back to the page.
+        if self.is_compact(ctx) {
+            self.compact_open = false;
+        }
         // A tab summoned out of a collapsed group brings the group open.
         if let Some(gid) = self.tabs[idx].group {
             if let Some(g) = self.groups.iter_mut().find(|g| g.id == gid) {
@@ -3752,6 +3762,38 @@ impl App {
         self.prefs.sidebar_visible = visible;
         self.store.save_prefs(&self.prefs);
         ctx.request_repaint();
+    }
+
+    /// Whether the window is narrow enough to lay out like a phone.
+    pub fn is_compact(&self, ctx: &egui::Context) -> bool {
+        ctx.input(|i| {
+            i.viewport()
+                .inner_rect
+                .map(|r| r.width())
+                .unwrap_or(f32::INFINITY)
+        }) < COMPACT_W
+    }
+
+    /// Whether the column is open right now: the compact screen state in a
+    /// narrow window, the saved preference otherwise.
+    pub fn column_open(&self, ctx: &egui::Context) -> bool {
+        if self.is_compact(ctx) {
+            self.compact_open
+        } else {
+            self.prefs.sidebar_visible
+        }
+    }
+
+    /// Tab and the logo: open or fold the column in whichever layout is in
+    /// use. On a narrow window that is a screen of its own, not a slice.
+    pub fn toggle_column(&mut self, ctx: &egui::Context) {
+        if self.is_compact(ctx) {
+            self.compact_open = !self.compact_open;
+            ctx.request_repaint();
+        } else {
+            let visible = self.prefs.sidebar_visible;
+            self.set_sidebar_visible(!visible, ctx);
+        }
     }
 
     /// Drop every live webview and make them again, for changes that only
@@ -4846,7 +4888,7 @@ impl App {
             PaletteAct::ZoomOut => self.zoom_by(-0.1, ctx),
             PaletteAct::ZoomReset => self.zoom_reset(ctx),
             PaletteAct::ToggleSidebar => {
-                self.set_sidebar_visible(!self.prefs.sidebar_visible, ctx)
+                self.toggle_column(ctx)
             }
             PaletteAct::DownloadsFolder => {
                 let dir = self.store.downloads_dir.to_string_lossy().to_string();

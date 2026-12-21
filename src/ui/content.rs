@@ -485,8 +485,8 @@ fn draw_home(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
         );
     }
 
-    // Shortcut hints along the bottom, terminal-style.
-    if rect.height() > 400.0 {
+    // Shortcut hints along the bottom, terminal-style. They need the room.
+    if rect.height() > 400.0 && rect.width() > 560.0 {
         let hint_font = FontId::new(11.0, FontFamily::Proportional);
         let lines: [&str; 2] = if private {
             [

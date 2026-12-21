@@ -172,7 +172,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
     let logo_hit = logo_hit.on_hover_text(i18n::tr("Fold the column (Tab)"));
     if logo_hit.clicked() {
         let ctx = ui.ctx().clone();
-        app.set_sidebar_visible(false, &ctx);
+        app.toggle_column(&ctx);
     }
     ui.painter().text(
         pos2(rect.left() + 32.0, center_y),
@@ -1555,7 +1555,7 @@ pub fn draw_collapsed(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
     let logo_hit = logo_hit.on_hover_text(i18n::tr("Show the column (Tab)"));
     if logo_hit.clicked() {
         let ctx = ui.ctx().clone();
-        app.set_sidebar_visible(true, &ctx);
+        app.toggle_column(&ctx);
     }
 
     // Nothing else lives here: the strip is the mark, the name and the page.

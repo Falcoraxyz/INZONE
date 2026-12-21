@@ -33,10 +33,18 @@ pub fn render(app: &mut App, ui: &mut Ui) -> Option<Rect> {
 
     // Folding is animated: the column's width and the rail's height trade
     // places, so it slides into the rail instead of vanishing.
-    let full_side_w = SIDEBAR_W.min(upper.width() * 0.46);
+    // A narrow window lays out like a phone: the column is a rail, and when
+    // opened it is the whole screen rather than a slice of it.
+    let compact = app.is_compact(ui.ctx());
+    let open = app.column_open(ui.ctx());
+    let full_side_w = if compact {
+        upper.width()
+    } else {
+        SIDEBAR_W.min(upper.width() * 0.46)
+    };
     let t = ui.ctx().animate_bool_with_time_and_easing(
         egui::Id::unique("sidebar_fold"),
-        app.prefs.sidebar_visible,
+        open,
         0.16,
         egui::emath::easing::cubic_out,
     );
