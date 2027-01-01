@@ -1076,7 +1076,8 @@ pub fn popup_anchor(
 
 /// Store extensions whose manifest has no `"key"` yet get a folder-derived
 /// id in WebView2, which some extensions reject. These are worth fetching
-/// again once so their real Store id is stamped in.
+/// again once so their real Store id is stamped in. A missing repair marker
+/// also forces a one-time reinstall so WebView2 re-registers with the real id.
 fn extension_key_repairs(
     meta: &store::ExtensionMeta,
     root: &std::path::Path,
@@ -1087,14 +1088,17 @@ fn extension_key_repairs(
             if rec.store_id.is_empty() {
                 return None;
             }
-            let text = std::fs::read_to_string(root.join(folder).join("manifest.json")).ok()?;
+            let dir = root.join(folder);
+            let text = std::fs::read_to_string(dir.join("manifest.json")).ok()?;
             let manifest: Value = serde_json::from_str(&text).ok()?;
             let has_key = manifest
                 .get("key")
                 .and_then(|v| v.as_str())
                 .map(|s| !s.trim().is_empty())
                 .unwrap_or(false);
-            (!has_key).then(|| (folder.clone(), rec.store_id.clone()))
+            let marker = dir.join(".inzone-store-key-v2");
+            let needs = !has_key || !marker.exists();
+            needs.then(|| (folder.clone(), rec.store_id.clone()))
         })
         .collect()
 }
@@ -1266,7 +1270,7 @@ pub struct App {
     /// A round of extension updates running on a worker thread.
     pub extension_update_rx: Option<std::sync::mpsc::Receiver<ExtensionUpdate>>,
     /// A one-time repair of older Store installs that lack their manifest key.
-    pub extension_repair_rx: Option<std::sync::mpsc::Receiver<bool>>,
+    pub extension_repair_rx: Option<std::sync::mpsc::Receiver<Vec<(String, String)>>>,
     /// A round of filter-list downloads running on a worker thread.
     pub filter_update_rx: Option<std::sync::mpsc::Receiver<Result<usize, String>>>,
     /// A connection check running on a worker thread: the exit address.
@@ -1373,22 +1377,32 @@ impl App {
             let root = store.extensions_dir.clone();
             let (tx, rx) = std::sync::mpsc::channel();
             std::thread::spawn(move || {
-                let mut changed = false;
+                let mut renamed: Vec<(String, String)> = Vec::new();
                 for (folder, store_id) in repair_plan {
                     let result = crate::webstore::fetch_crx(&store_id)
                         .and_then(|crx| crate::webstore::verify_crx_with_key(&crx))
                         .and_then(|(zip, key)| {
-                            crate::webstore::install_zip_into_with_key(
-                                &zip,
-                                &root.join(&folder),
-                                Some(&key),
-                            )
+                            // Install into a fresh folder so WebView2 re-registers
+                            // the extension with the real Store key/id.
+                            let new_folder = format!("{folder} (store)");
+                            let new_folder = if new_folder == folder || root.join(&new_folder).exists() {
+                                format!("{folder} (store {})", &store_id[..8.min(store_id.len())])
+                            } else {
+                                new_folder
+                            };
+                            let dest = root.join(&new_folder);
+                            crate::webstore::install_zip_into_with_key(&zip, &dest, Some(&key))?;
+                            let _ = std::fs::write(dest.join(".inzone-store-key-v2"), b"1");
+                            let _ = std::fs::remove_dir_all(root.join(&folder));
+                            Ok::<String, String>(new_folder)
                         });
-                    if result.is_ok() {
-                        changed = true;
+                    if let Ok(new_folder) = result {
+                        if new_folder != folder {
+                            renamed.push((folder, new_folder));
+                        }
                     }
                 }
-                let _ = tx.send(changed);
+                let _ = tx.send(renamed);
             });
             Some(rx)
         };
@@ -1923,9 +1937,16 @@ impl App {
         }
         // The one-time repair of older Store installs missing their key.
         if let Some(rx) = &self.extension_repair_rx {
-            if let Ok(changed) = rx.try_recv() {
+            if let Ok(renamed) = rx.try_recv() {
                 self.extension_repair_rx = None;
-                if changed {
+                if !renamed.is_empty() {
+                    let mut meta = self.store.load_extension_meta();
+                    for (old, new) in &renamed {
+                        if let Some(rec) = meta.by_folder.remove(old) {
+                            meta.by_folder.insert(new.clone(), rec);
+                        }
+                    }
+                    let _ = self.store.save_extension_meta(&meta);
                     if let Ok(mut ids) = self.extension_runtime_ids.lock() {
                         ids.clear();
                     }
@@ -7893,14 +7914,21 @@ mod tests {
         ));
         std::fs::create_dir_all(root.join("with-key")).unwrap();
         std::fs::create_dir_all(root.join("no-key")).unwrap();
+        std::fs::create_dir_all(root.join("stale-key")).unwrap();
         std::fs::write(
             root.join("with-key").join("manifest.json"),
             r#"{"manifest_version":3,"name":"A","key":"abc"}"#,
         )
         .unwrap();
+        std::fs::write(root.join("with-key").join(".inzone-store-key-v2"), b"1").unwrap();
         std::fs::write(
             root.join("no-key").join("manifest.json"),
             r#"{"manifest_version":3,"name":"B"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("stale-key").join("manifest.json"),
+            r#"{"manifest_version":3,"name":"C","key":"abc"}"#,
         )
         .unwrap();
         let mut meta = store::ExtensionMeta::default();
@@ -7913,11 +7941,22 @@ mod tests {
             store::ExtensionRecord { store_id: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into(), version: "1".into() },
         );
         meta.by_folder.insert(
+            "stale-key".into(),
+            store::ExtensionRecord { store_id: "cccccccccccccccccccccccccccccccc".into(), version: "1".into() },
+        );
+        meta.by_folder.insert(
             "hand-added".into(),
             store::ExtensionRecord { store_id: String::new(), version: "1".into() },
         );
-        let plan = extension_key_repairs(&meta, &root);
-        assert_eq!(plan, vec![("no-key".to_string(), "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_string())]);
+        let mut plan = extension_key_repairs(&meta, &root);
+        plan.sort();
+        assert_eq!(
+            plan,
+            vec![
+                ("no-key".to_string(), "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_string()),
+                ("stale-key".to_string(), "cccccccccccccccccccccccccccccccc".to_string()),
+            ]
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

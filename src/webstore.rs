@@ -338,6 +338,7 @@ pub fn install_zip_with_key(
     unpack_zip(zip, &staging)?;
     if let Some(key) = key {
         set_manifest_key(&staging, key)?;
+        let _ = std::fs::write(staging.join(".inzone-store-key-v2"), b"1");
     }
     let info = crate::extensions::read_extension(&staging)
         .ok_or("the archive isn't an extension (no usable manifest.json)")?;
@@ -374,6 +375,7 @@ pub fn install_zip_into_with_key(
     unpack_zip(zip, &staging)?;
     if let Some(key) = key {
         set_manifest_key(&staging, key)?;
+        let _ = std::fs::write(staging.join(".inzone-store-key-v2"), b"1");
     }
     crate::extensions::read_extension(&staging)
         .ok_or("the archive isn't an extension (no usable manifest.json)")?;
