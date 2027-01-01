@@ -96,9 +96,11 @@ page scripts.
   implementations, and the update command also fetches Brave's own scriptlet
   bundle so Brave's rules behave as they do in Brave.
 - **Extensions**: unpacked Chrome-style extensions load from the data
-  folder's `Extensions` directory. Settings › Extensions adds one from a
-  folder, removes one, or opens the folder; pages reload with the change.
-  This is WebView2's own extension support (manifest v2 and v3). Extensions
+  folder's `Extensions` directory. The puzzle icon at the bottom of the
+  column (also Menu › Extensions, `>extensions`, or Settings › Extensions)
+  lists them; **Open** launches an extension's popup or options page in a
+  new tab, and the switch turns one on or off. This is WebView2's own
+  extension support (manifest v2 and v3). Extensions
   from the Chrome Web Store install from the store page's **Add to Chrome**
   button (INZONE takes over the CRX download, checks its signature and unpacks
   it) or from `>install extension` with a store link on the clipboard;
