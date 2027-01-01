@@ -37,6 +37,7 @@ fn mode_of(app: &App, pal: &Palette) -> (&'static str, Color32) {
             Panel::Downloads => (i18n::tr("DOWNLOADS"), pal.accent),
             Panel::Settings => (i18n::tr("SETTINGS"), pal.accent),
             Panel::HiddenHere => (i18n::tr("HIDDEN"), pal.accent),
+            Panel::Extensions => (i18n::tr("EXTENSIONS"), pal.accent),
         }
     }
 }

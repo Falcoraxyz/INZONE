@@ -79,6 +79,7 @@ pub enum Panel {
     Downloads,
     Settings,
     HiddenHere,
+    Extensions,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -141,6 +142,7 @@ pub enum PaletteAct {
     MusicCard,
     InstallExtension,
     UpdateExtensions,
+    Extensions,
     PrintPage,
     ToggleFullscreen,
 }
@@ -187,6 +189,7 @@ pub fn palette_action(id: &str) -> Option<PaletteAct> {
         "music-card" => PaletteAct::MusicCard,
         "install-extension" => PaletteAct::InstallExtension,
         "update-extensions" => PaletteAct::UpdateExtensions,
+        "extensions" => PaletteAct::Extensions,
         "print-page" => PaletteAct::PrintPage,
         "toggle-fullscreen" => PaletteAct::ToggleFullscreen,
         _ => return None,
@@ -1063,6 +1066,13 @@ pub struct App {
     pub extensions: Vec<ExtensionInfo>,
     /// What WebView2 said when an extension wouldn't load.
     pub extension_errors: Arc<std::sync::Mutex<Vec<String>>>,
+    /// The runtime id WebView2 gave each loaded extension folder, so its
+    /// pages (popup, options) can be opened at chrome-extension://<id>/...
+    pub extension_runtime_ids: Arc<std::sync::Mutex<HashMap<String, String>>>,
+    /// An extension page waiting for WebView2 to finish loading it: folder
+    /// name, page path and the name to show on the tab. Opened as soon as
+    /// its runtime id is known.
+    pub pending_extension_open: Option<(String, String, String)>,
     /// A Web Store install running on a worker thread, and the Store id it
     /// is for (taken when it finishes).
     pub extension_install_rx:
@@ -1447,6 +1457,8 @@ impl App {
             folders,
             extensions,
             extension_errors: Arc::new(std::sync::Mutex::new(Vec::new())),
+            extension_runtime_ids: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            pending_extension_open: None,
             extension_install_rx: None,
             extension_install_store: None,
             extension_meta,
@@ -1613,6 +1625,7 @@ impl App {
         self.poll_active_url();
         self.poll_engine_suggestions();
         self.poll_update(ctx);
+        self.poll_pending_extension_open(ctx);
         self.poll_control(ctx);
         // What WebView2 said about extensions that wouldn't load.
         let errors: Vec<String> = self
@@ -2859,6 +2872,7 @@ impl App {
                         &self.store.extensions_dir,
                         &self.prefs.extensions_disabled,
                         self.extension_errors.clone(),
+                        self.extension_runtime_ids.clone(),
                     );
                 }
             }
@@ -4183,6 +4197,86 @@ impl App {
         self.start_extension_install(id, ctx);
     }
 
+    /// The chrome-extension:// address of an extension's own page: its popup,
+    /// or its options page when it has no popup. None until WebView2 has
+    /// loaded it and named its runtime id.
+    pub fn extension_popup_url(&self, ext: &ExtensionInfo) -> Option<String> {
+        let page = ext.popup.as_deref().or(ext.options.as_deref())?;
+        let ids = self.extension_runtime_ids.lock().ok()?;
+        let id = ids.get(&ext.id)?;
+        Some(format!("chrome-extension://{id}/{page}"))
+    }
+
+    /// Open an extension's popup (or options page) in a new tab.
+    pub fn open_extension(&mut self, ext: &ExtensionInfo, ctx: &egui::Context) {
+        if !self.is_extension_enabled(&ext.id) {
+            self.toast(crate::i18n::tr("Turn the extension on first"), Icon::Warning);
+            return;
+        }
+        if ext.popup.is_none() && ext.options.is_none() {
+            self.toast(
+                crate::i18n::tr("This extension has no page to open"),
+                Icon::Warning,
+            );
+            return;
+        }
+        if let Some(url) = self.extension_popup_url(ext) {
+            self.navigate_new_tab(url, false, ctx);
+            return;
+        }
+        // No webview has loaded extensions yet (the home tab is drawn by
+        // egui alone). A blank page view starts WebView2's extension loader;
+        // the poll opens the page as soon as it has its runtime id.
+        let page = ext.popup.clone().or_else(|| ext.options.clone()).unwrap_or_default();
+        self.pending_extension_open = Some((ext.id.clone(), page, ext.name.clone()));
+        let has_live = self
+            .tabs
+            .iter()
+            .any(|t| t.panes.iter().any(|p| p.webview.is_some()));
+        if !has_live {
+            self.navigate_new_tab("about:blank".into(), false, ctx);
+        }
+        self.toast(crate::i18n::tr("Opening the extension…"), Icon::Puzzle);
+        ctx.request_repaint();
+    }
+
+    /// Open an extension page once WebView2 has told us its runtime id.
+    fn poll_pending_extension_open(&mut self, ctx: &egui::Context) {
+        let Some((folder, page, name)) = self.pending_extension_open.clone() else {
+            return;
+        };
+        let id = self
+            .extension_runtime_ids
+            .lock()
+            .ok()
+            .and_then(|map| map.get(&folder).cloned());
+        let Some(id) = id else {
+            // Keep frames coming while the loader runs.
+            ctx.request_repaint_after(Duration::from_millis(80));
+            return;
+        };
+        self.pending_extension_open = None;
+        let url = format!("chrome-extension://{id}/{page}");
+        let idx = self.active;
+        if let Some(tab) = self.tabs.get_mut(idx) {
+            let pane = tab.focused_mut();
+            pane.url = url.clone();
+            pane.title = if name.trim().is_empty() {
+                logic::title_from_url(&url)
+            } else {
+                name.clone()
+            };
+            pane.reading = false;
+            pane.loading = true;
+        }
+        if let Some(wv) = self.tabs[idx].webview() {
+            let _ = wv.load_url(&url);
+        }
+        self.ensure_focused_webview();
+        self.update_window_title();
+        ctx.request_repaint();
+    }
+
     /// Download, check and install a Store extension by its id, on a worker
     /// thread. The page's own "Add to Chrome" click lands here too.
     pub fn start_extension_install(&mut self, id: String, ctx: &egui::Context) {
@@ -5229,7 +5323,9 @@ impl App {
             PaletteAct::UpdateFilterLists => self.update_filter_lists(ctx),
             PaletteAct::MusicView => self.toggle_music_view(ctx),
             PaletteAct::MusicCard => self.toggle_music_card(ctx),
-            PaletteAct::InstallExtension => self.install_extension_from_link(ctx),            PaletteAct::UpdateExtensions => self.update_extensions(ctx),
+            PaletteAct::InstallExtension => self.install_extension_from_link(ctx),
+            PaletteAct::UpdateExtensions => self.update_extensions(ctx),
+            PaletteAct::Extensions => self.open_panel(Panel::Extensions, ctx),
             PaletteAct::PrintPage => self.print_page(ctx),
             PaletteAct::ToggleFullscreen => self.toggle_fullscreen(ctx),
         }
@@ -7357,6 +7453,8 @@ mod tests {
             version: "1.0".into(),
             manifest_version: 3,
             description: String::new(),
+            popup: None,
+            options: None,
         };
         let installed = vec![info("A"), info("B"), info("C")];
         let mut meta = store::ExtensionMeta::default();

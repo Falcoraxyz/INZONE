@@ -23,7 +23,7 @@ cargo build --release
 .\target\release\inzone.exe
 ```
 
-Or run `INZONE-Setup-0.1.0.exe` (made by `windows-setup\build.ps1`) to install
+Or run `INZONE-Setup-0.2.0.exe` (made by `windows-setup\build.ps1`) to install
 it for the current user, with Start menu and Settings › Apps entries.
 
 ## What it does

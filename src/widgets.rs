@@ -48,6 +48,7 @@ pub enum Icon {
     Warning,
     Speaker,
     SpeakerMuted,
+    Puzzle,
 }
 
 impl Icon {
@@ -89,6 +90,7 @@ impl Icon {
         Icon::Warning,
         Icon::Speaker,
         Icon::SpeakerMuted,
+        Icon::Puzzle,
     ];
 }
 
@@ -330,6 +332,29 @@ pub fn draw_icon_stroked(
         Icon::Folder => {
             pen.poly(
                 &[(0.14, 0.28), (0.4, 0.28), (0.48, 0.38), (0.86, 0.38), (0.86, 0.8), (0.14, 0.8)],
+                true,
+            );
+        }
+        Icon::Puzzle => {
+            // A puzzle piece: a square with a tab on the top and one on the
+            // right, and a round bite on the left.
+            pen.poly(
+                &[
+                    (0.36, 0.2),
+                    (0.36, 0.3),
+                    (0.2, 0.3),
+                    (0.2, 0.78),
+                    (0.68, 0.78),
+                    (0.68, 0.62),
+                    (0.8, 0.62),
+                    (0.8, 0.4),
+                    (0.68, 0.4),
+                    (0.68, 0.3),
+                    (0.58, 0.3),
+                    (0.58, 0.18),
+                    (0.46, 0.18),
+                    (0.46, 0.3),
+                ],
                 true,
             );
         }

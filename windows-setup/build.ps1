@@ -6,7 +6,7 @@
 # embeds it. See sign.ps1.
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
-$version = "0.1.0"
+$version = "0.2.0"
 
 Push-Location $root
 try {

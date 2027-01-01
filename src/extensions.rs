@@ -4,12 +4,13 @@
 //! Extensions are ordinary folders under the data folder's `Extensions`
 //! directory; WebView2 loads every one of them when a webview is made.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use serde::Deserialize;
 use webview2_com::Microsoft::Web::WebView2::Win32::{ICoreWebView2Profile7, ICoreWebView2_13};
 use webview2_com::ProfileAddBrowserExtensionCompletedHandler;
-use windows_core::{HSTRING, Interface};
+use windows_core::{HSTRING, Interface, PWSTR};
 use wry::WebViewExtWindows;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,6 +21,10 @@ pub struct ExtensionInfo {
     pub version: String,
     pub manifest_version: u32,
     pub description: String,
+    /// The page the toolbar button opens, relative to the extension folder.
+    pub popup: Option<String>,
+    /// The options page, when the extension has one.
+    pub options: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -28,6 +33,31 @@ struct Manifest {
     version: Option<String>,
     manifest_version: Option<u32>,
     description: Option<String>,
+    action: Option<ActionManifest>,
+    browser_action: Option<ActionManifest>,
+    page_action: Option<ActionManifest>,
+    options_page: Option<String>,
+    options_ui: Option<OptionsUi>,
+}
+
+#[derive(Deserialize)]
+struct ActionManifest {
+    default_popup: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct OptionsUi {
+    page: Option<String>,
+}
+
+/// A manifest page path, if it is a real relative path (not a localized
+/// placeholder or empty).
+fn page_path(raw: Option<&str>) -> Option<String> {
+    let t = raw?.trim();
+    if t.is_empty() || t.starts_with("__MSG_") {
+        return None;
+    }
+    Some(t.trim_start_matches('/').to_string())
 }
 
 /// Chrome manifests may point at localized strings (`__MSG_name__`). The
@@ -51,12 +81,29 @@ pub fn read_extension(dir: &std::path::Path) -> Option<ExtensionInfo> {
     if manifest_version != 2 && manifest_version != 3 {
         return None;
     }
+    let popup = page_path(
+        manifest
+            .action
+            .as_ref()
+            .and_then(|a| a.default_popup.as_deref())
+            .or_else(|| manifest.browser_action.as_ref().and_then(|a| a.default_popup.as_deref()))
+            .or_else(|| manifest.page_action.as_ref().and_then(|a| a.default_popup.as_deref())),
+    );
+    let options = page_path(
+        manifest
+            .options_ui
+            .as_ref()
+            .and_then(|o| o.page.as_deref())
+            .or(manifest.options_page.as_deref()),
+    );
     Some(ExtensionInfo {
         name: clean_name(manifest.name.as_deref().unwrap_or(""), &id),
         version: manifest.version.unwrap_or_default(),
         manifest_version,
         description: manifest.description.unwrap_or_default(),
         id,
+        popup,
+        options,
     })
 }
 
@@ -122,6 +169,7 @@ pub fn load_into(
     root: &std::path::Path,
     disabled: &[String],
     errors: Arc<Mutex<Vec<String>>>,
+    ids: Arc<Mutex<HashMap<String, String>>>,
 ) -> windows_core::Result<usize> {
     let core = wv.webview();
     let profile = unsafe {
@@ -146,10 +194,28 @@ pub fn load_into(
             continue;
         }
         let errors = errors.clone();
-        let handler = ProfileAddBrowserExtensionCompletedHandler::create(Box::new(move |result, _| {
-            if let Err(err) = result {
-                if let Ok(mut list) = errors.lock() {
-                    list.push(format!("{name}: {err}"));
+        let ids = ids.clone();
+        let folder = name.clone();
+        let handler = ProfileAddBrowserExtensionCompletedHandler::create(Box::new(move |result, ext| {
+            match result {
+                Ok(()) => {
+                    if let Some(ext) = ext {
+                        // WebView2 names it once loaded; that id is what a
+                        // chrome-extension:// address (the popup, options) needs.
+                        let mut raw = PWSTR::null();
+                        if unsafe { ext.Id(&mut raw) }.is_ok() && !raw.is_null() {
+                            if let Ok(id) = unsafe { raw.to_string() } {
+                                if let Ok(mut map) = ids.lock() {
+                                    map.insert(folder.clone(), id);
+                                }
+                            }
+                        }
+                    }
+                }
+                Err(err) => {
+                    if let Ok(mut list) = errors.lock() {
+                        list.push(format!("{folder}: {err}"));
+                    }
                 }
             }
             Ok(())
@@ -226,6 +292,37 @@ mod tests {
     }
 
     #[test]
+    fn a_manifest_names_its_popup_and_options_page() {
+        let root = temp_dir("pages");
+        make_extension(
+            &root,
+            "vpn",
+            r#"{"manifest_version":3,"name":"VPN","version":"1","action":{"default_popup":"popup/index.html"}}"#,
+        );
+        let info = read_extension(&root.join("vpn")).unwrap();
+        assert_eq!(info.popup.as_deref(), Some("popup/index.html"));
+        assert_eq!(info.options, None);
+        // Older manifests say browser_action, or point options at a page.
+        make_extension(
+            &root,
+            "old",
+            r#"{"manifest_version":2,"name":"Old","browser_action":{"default_popup":"/pop.html"},"options_page":"settings.html"}"#,
+        );
+        let info = read_extension(&root.join("old")).unwrap();
+        assert_eq!(info.popup.as_deref(), Some("pop.html"));
+        assert_eq!(info.options.as_deref(), Some("settings.html"));
+        make_extension(
+            &root,
+            "opts",
+            r#"{"manifest_version":3,"name":"Opts","options_ui":{"page":"options.html"}}"#,
+        );
+        let info = read_extension(&root.join("opts")).unwrap();
+        assert_eq!(info.popup, None);
+        assert_eq!(info.options.as_deref(), Some("options.html"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn the_list_is_sorted_and_skips_junk() {
         let root = temp_dir("list");
         make_extension(&root, "b-ext", r#"{"manifest_version":3,"name":"Bravo"}"#);
@@ -253,8 +350,8 @@ mod tests {
     #[test]
     fn disabled_extensions_are_left_out() {
         let list = vec![
-            ExtensionInfo { id: "a".into(), name: "A".into(), version: "1".into(), manifest_version: 3, description: String::new() },
-            ExtensionInfo { id: "b".into(), name: "B".into(), version: "1".into(), manifest_version: 3, description: String::new() },
+            ExtensionInfo { id: "a".into(), name: "A".into(), version: "1".into(), manifest_version: 3, description: String::new(), popup: None, options: None },
+            ExtensionInfo { id: "b".into(), name: "B".into(), version: "1".into(), manifest_version: 3, description: String::new(), popup: None, options: None },
         ];
         assert_eq!(enabled(&list, &[]).len(), 2);
         let on = enabled(&list, &["a".to_string()]);

@@ -1445,6 +1445,7 @@ fn draw_bottom_bar(app: &mut App, ui: &mut Ui, rect: Rect, cy: f32, pal: &Palett
         ("side_downloads", 1),
         ("side_history", 2),
         ("side_bookmarks", 3),
+        ("side_extensions", 4),
     ];
     let mut clicked: Option<Panel> = None;
     for (salt, slot) in slots {
@@ -1455,12 +1456,14 @@ fn draw_bottom_bar(app: &mut App, ui: &mut Ui, rect: Rect, cy: f32, pal: &Palett
             "side_downloads" => app.panel == Panel::Downloads,
             "side_history" => app.panel == Panel::History,
             "side_bookmarks" => app.panel == Panel::Bookmarks,
+            "side_extensions" => app.panel == Panel::Extensions,
             _ => false,
         };
         let (icon, tip, panel) = match salt {
             "side_settings" => (Icon::Settings, i18n::tr("Settings (Ctrl+,)"), Panel::Settings),
             "side_downloads" => (Icon::Download, i18n::tr("Downloads (Ctrl+J)"), Panel::Downloads),
             "side_history" => (Icon::History, i18n::tr("History (Ctrl+H)"), Panel::History),
+            "side_extensions" => (Icon::Puzzle, i18n::tr("Extensions"), Panel::Extensions),
             _ => (
                 if app.is_current_bookmarked() {
                     Icon::BookmarkFilled

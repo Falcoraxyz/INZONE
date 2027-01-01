@@ -28,12 +28,12 @@ binary, so a copied exe keeps its face. The pack also has the `.ico` and
 ## Install
 
 `windows-setup\build.ps1` builds the browser and then the installer that
-carries it, leaving `INZONE-Setup-0.1.0.exe` in the repository root.
+carries it, leaving `INZONE-Setup-0.2.0.exe` in the repository root.
 
 The installer needs no admin rights: it puts INZONE in
 `%LOCALAPPDATA%\Programs\INZONE`, adds a Start menu shortcut (and a Desktop
 one if you want), registers it under Settings › Apps, and leaves an
-uninstaller in that folder. `INZONE-Setup-0.1.0.exe /S` installs silently.
+uninstaller in that folder. `INZONE-Setup-0.2.0.exe /S` installs silently.
 Uninstall from Settings › Apps, or by running `uninstall.vbs` there; it also
 offers to delete your browsing data.
 

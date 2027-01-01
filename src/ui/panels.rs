@@ -209,6 +209,7 @@ pub fn draw(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
         Panel::History => draw_history(app, ui, rect, pal),
         Panel::Downloads => draw_downloads(app, ui, rect, pal),
         Panel::HiddenHere => draw_hidden(app, ui, rect, pal),
+        Panel::Extensions => draw_extensions(app, ui, rect, pal),
         Panel::Settings => draw_settings(app, ui, rect, pal),
         Panel::None => {}
     }
@@ -237,6 +238,7 @@ enum MenuAct {
     BookmarksPanel,
     HistoryPanel,
     DownloadsPanel,
+    ExtensionsPanel,
     SettingsPanel,
     OpenDownloadsFolder,
 }
@@ -290,6 +292,7 @@ fn draw_menu(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
         MenuRow { icon: Icon::Bookmark, label: i18n::tr("Bookmarks").into(), shortcut: "", enabled: true, act: MenuAct::BookmarksPanel, sep_after: false },
         MenuRow { icon: Icon::History, label: i18n::tr("History").into(), shortcut: "Ctrl+H", enabled: true, act: MenuAct::HistoryPanel, sep_after: false },
         MenuRow { icon: Icon::Download, label: i18n::tr("Downloads").into(), shortcut: "Ctrl+J", enabled: true, act: MenuAct::DownloadsPanel, sep_after: false },
+        MenuRow { icon: Icon::Puzzle, label: i18n::tr("Extensions").into(), shortcut: "", enabled: true, act: MenuAct::ExtensionsPanel, sep_after: false },
         MenuRow { icon: Icon::Settings, label: i18n::tr("Settings").into(), shortcut: "Ctrl+,", enabled: true, act: MenuAct::SettingsPanel, sep_after: true },
         MenuRow { icon: Icon::Folder, label: i18n::tr("Open downloads folder").into(), shortcut: "", enabled: true, act: MenuAct::OpenDownloadsFolder, sep_after: false },
     ];
@@ -419,6 +422,7 @@ fn run_menu_action(app: &mut App, act: MenuAct, ctx: &egui::Context) {
         MenuAct::BookmarksPanel => app.open_panel(Panel::Bookmarks, ctx),
         MenuAct::HistoryPanel => app.open_panel(Panel::History, ctx),
         MenuAct::DownloadsPanel => app.open_panel(Panel::Downloads, ctx),
+        MenuAct::ExtensionsPanel => app.open_panel(Panel::Extensions, ctx),
         MenuAct::SettingsPanel => app.open_panel(Panel::Settings, ctx),
         MenuAct::OpenDownloadsFolder => {
             let dir = app.store.downloads_dir.to_string_lossy().to_string();
@@ -1364,6 +1368,184 @@ fn draw_downloads(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
         if let Some(path) = show_path {
             app.open_external_path(&path, true, &ctx);
         }
+    }
+}
+
+// ----------------------------------------------------------------------
+// Extensions
+// ----------------------------------------------------------------------
+
+fn draw_extensions(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
+    let ctx = ui.ctx().clone();
+    let sub = match app.extensions.len() {
+        0 => i18n::tr("Chrome Web Store extensions, loaded into every page").to_string(),
+        1 => i18n::tr("1 extension").to_string(),
+        n => format!("{n} {}", i18n::tr("extensions")),
+    };
+    let header_bottom = panel_header(
+        app,
+        ui,
+        rect.left() + PAD_X,
+        rect.top() + 6.0,
+        rect.right() - PAD_X,
+        "Extensions",
+        &sub,
+        pal,
+    );
+    let (mut body, body_rect) = list_body_ui(ui, rect, header_bottom + 8.0, 62.0);
+    if app.extensions.is_empty() {
+        draw_empty(
+            &mut body,
+            body_rect,
+            Icon::Puzzle,
+            "No extensions yet",
+            "Open a Chrome Web Store page and press Add to Chrome, or press Add extension below.",
+            pal,
+        );
+    } else {
+        let exts = app.extensions.clone();
+        let mut open: Option<crate::extensions::ExtensionInfo> = None;
+        let mut toggle: Option<(String, bool)> = None;
+        let mut remove: Option<String> = None;
+        body.spacing_mut().item_spacing.y = 0.0;
+        ScrollArea::vertical()
+            .id_salt("extensions_scroll")
+            .max_height(body_rect.height())
+            .auto_shrink([false, false])
+            .show(&mut body, |ui| {
+                for (i, ext) in exts.iter().enumerate() {
+                    let row_w = ui.available_width().max(120.0);
+                    let (alloc, _) = ui.allocate_exact_size(vec2(row_w, 56.0), Sense::hover());
+                    let r = alloc.shrink2(vec2(0.0, 1.0));
+                    let bg_hit = widgets::hit_button(ui, r, ("extension_row", i), false);
+                    if bg_hit.hovered() {
+                        ui.painter().rect_filled(r, CornerRadius::same(8), pal.hover);
+                    }
+                    let icon_rect =
+                        Rect::from_center_size(pos2(r.left() + 21.0, r.center().y), vec2(30.0, 30.0));
+                    ui.painter().rect_filled(icon_rect, CornerRadius::same(7), pal.tile);
+                    widgets::draw_icon(
+                        ui.painter(),
+                        icon_rect.center(),
+                        17.0,
+                        Icon::Puzzle,
+                        if app.is_extension_enabled(&ext.id) { pal.ink } else { pal.faint },
+                    );
+
+                    let remove_rect = Rect::from_center_size(
+                        pos2(r.right() - 34.0, r.center().y),
+                        vec2(64.0, 26.0),
+                    );
+                    let has_page = ext.popup.is_some() || ext.options.is_some();
+                    let open_rect = Rect::from_center_size(
+                        pos2(remove_rect.left() - 8.0 - 30.0, r.center().y),
+                        vec2(56.0, 26.0),
+                    );
+                    let sw_anchor = if has_page { open_rect.left() } else { remove_rect.left() };
+                    let sw = Rect::from_center_size(
+                        pos2(sw_anchor - 34.0, r.center().y),
+                        vec2(44.0, 34.0),
+                    );
+                    let on = app.is_extension_enabled(&ext.id);
+                    if toggle_switch(ui, sw, ("ext_panel_toggle", i), on, true, pal).clicked() {
+                        toggle = Some((ext.id.clone(), !on));
+                    }
+                    if has_page
+                        && widgets::quiet_button(
+                            ui,
+                            open_rect,
+                            ("ext_open", i),
+                            i18n::tr("Open"),
+                            pal,
+                        )
+                        .clicked()
+                    {
+                        open = Some(ext.clone());
+                    }
+                    if widgets::quiet_button(
+                        ui,
+                        remove_rect,
+                        ("ext_panel_remove", i),
+                        i18n::tr("Remove"),
+                        pal,
+                    )
+                    .clicked()
+                    {
+                        remove = Some(ext.id.clone());
+                    }
+
+                    let text_left = r.left() + 42.0;
+                    let text_w = (sw.left() - 10.0 - text_left).max(40.0);
+                    let name = widgets::truncate_to_width(
+                        ui.painter(),
+                        &ext.name,
+                        &FontId::new(13.0, FontFamily::Proportional),
+                        pal.ink,
+                        text_w,
+                    );
+                    ui.painter().text(
+                        pos2(text_left, r.center().y - 8.0),
+                        Align2::LEFT_CENTER,
+                        name,
+                        FontId::new(13.0, FontFamily::Proportional),
+                        if on { pal.ink } else { pal.faint },
+                    );
+                    let detail = format!(
+                        "version {} · manifest v{} · {}",
+                        ext.version,
+                        ext.manifest_version,
+                        if on { i18n::tr("on") } else { i18n::tr("off") }
+                    );
+                    let detail = widgets::truncate_to_width(
+                        ui.painter(),
+                        &detail,
+                        &FontId::new(10.5, FontFamily::Proportional),
+                        pal.muted,
+                        text_w,
+                    );
+                    ui.painter().text(
+                        pos2(text_left, r.center().y + 10.0),
+                        Align2::LEFT_CENTER,
+                        detail,
+                        FontId::new(10.5, FontFamily::Proportional),
+                        pal.muted,
+                    );
+                }
+            });
+        if let Some(ext) = open {
+            app.open_extension(&ext, &ctx);
+        }
+        if let Some((id, on)) = toggle {
+            app.set_extension_enabled(&id, on, &ctx);
+        }
+        if let Some(id) = remove {
+            app.remove_extension(&id, &ctx);
+        }
+    }
+
+    // What can be done with the list itself: add, open the folder, update.
+    let y = rect.bottom() - 46.0;
+    let left = rect.left() + PAD_X;
+    let add_rect = Rect::from_min_size(pos2(left, y), vec2(128.0, 28.0));
+    let folder_rect = Rect::from_min_size(pos2(add_rect.right() + 8.0, y), vec2(106.0, 28.0));
+    let update_rect = Rect::from_min_size(pos2(folder_rect.right() + 8.0, y), vec2(150.0, 28.0));
+    if widgets::quiet_button(ui, add_rect, "ext_panel_add", i18n::tr("Add extension…"), pal).clicked() {
+        app.add_extension(&ctx);
+    }
+    if widgets::quiet_button(ui, folder_rect, "ext_panel_folder", i18n::tr("Open folder"), pal).clicked() {
+        let dir = app.store.extensions_dir.to_string_lossy().to_string();
+        app.open_external_path(&dir, false, &ctx);
+    }
+    if widgets::quiet_button(
+        ui,
+        update_rect,
+        "ext_panel_update",
+        i18n::tr("Update extensions"),
+        pal,
+    )
+    .clicked()
+    {
+        app.update_extensions(&ctx);
     }
 }
 
