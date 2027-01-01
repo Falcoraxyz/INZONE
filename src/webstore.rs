@@ -8,9 +8,18 @@
 //! whose id matches the signed id.
 
 use std::io::Read;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
+
+static STAGING_NEXT: AtomicU64 = AtomicU64::new(1);
+
+/// A staging folder of its own per unpack, so two installs can run at once.
+fn staging_dir(prefix: &str) -> std::path::PathBuf {
+    let n = STAGING_NEXT.fetch_add(1, Ordering::Relaxed);
+    std::env::temp_dir().join(format!("{prefix}-{}-{n}", std::process::id()))
+}
 
 pub const SIGNATURE_CONTEXT: &[u8] = b"CRX3 SignedData\x00";
 
@@ -214,8 +223,9 @@ pub fn signed_payload(signed_header: &[u8], zip: &[u8]) -> Vec<u8> {
     payload
 }
 
-/// Check a CRX's signature against the key its id names, and return the zip.
-pub fn verify_crx(bytes: &[u8]) -> Result<Vec<u8>, String> {
+/// Check a CRX's signature against the key its id names, and return the zip
+/// together with the public key the Store id comes from.
+pub fn verify_crx_with_key(bytes: &[u8]) -> Result<(Vec<u8>, Vec<u8>), String> {
     let (header, zip) = split_crx3(bytes)?;
     let (proofs, signed) = parse_crx_header(&header)?;
     let mut signed_id: Vec<u8> = Vec::new();
@@ -248,10 +258,38 @@ pub fn verify_crx(bytes: &[u8]) -> Result<Vec<u8>, String> {
             continue;
         };
         if verifying.verify(&payload, &signature).is_ok() {
-            return Ok(zip);
+            return Ok((zip, proof.public_key.clone()));
         }
     }
     Err("the extension's signature didn't check out".into())
+}
+
+/// Check a CRX's signature against the key its id names, and return the zip.
+#[cfg(test)]
+pub fn verify_crx(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    verify_crx_with_key(bytes).map(|(zip, _)| zip)
+}
+
+/// Write the CRX's public key into an unpacked manifest as `"key"`, so the
+/// browser gives the extension its real Chrome Web Store id instead of one
+/// derived from the folder it happens to live in. Some extensions send that
+/// id to their servers (and check the Origin they receive), so it matters.
+pub fn set_manifest_key(dir: &std::path::Path, key: &[u8]) -> Result<(), String> {
+    use base64::Engine as _;
+    let path = dir.join("manifest.json");
+    let text = std::fs::read_to_string(&path)
+        .map_err(|e| format!("the extension has no readable manifest: {e}"))?;
+    let mut value: serde_json::Value = serde_json::from_str(&text)
+        .map_err(|e| format!("the extension manifest is malformed: {e}"))?;
+    let object = value
+        .as_object_mut()
+        .ok_or("the extension manifest isn't an object")?;
+    object.insert(
+        "key".into(),
+        serde_json::Value::String(base64::engine::general_purpose::STANDARD.encode(key)),
+    );
+    let pretty = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?;
+    std::fs::write(&path, pretty).map_err(|e| e.to_string())
 }
 
 /// Unpack an extension archive into `dest`, never writing outside it.
@@ -283,10 +321,24 @@ pub fn unpack_zip(zip: &[u8], dest: &std::path::Path) -> Result<(), String> {
 }
 
 /// Unpack a verified archive into the Extensions folder under a unique name.
+#[cfg(test)]
 pub fn install_zip(zip: &[u8], root: &std::path::Path) -> Result<crate::extensions::ExtensionInfo, String> {
-    let staging = std::env::temp_dir().join(format!("inzone-ext-{}", std::process::id()));
+    install_zip_with_key(zip, root, None)
+}
+
+/// Unpack a verified archive into the Extensions folder under a unique name,
+/// stamping the Store public key into its manifest when one was verified.
+pub fn install_zip_with_key(
+    zip: &[u8],
+    root: &std::path::Path,
+    key: Option<&[u8]>,
+) -> Result<crate::extensions::ExtensionInfo, String> {
+    let staging = staging_dir("inzone-ext");
     let _ = std::fs::remove_dir_all(&staging);
     unpack_zip(zip, &staging)?;
+    if let Some(key) = key {
+        set_manifest_key(&staging, key)?;
+    }
     let info = crate::extensions::read_extension(&staging)
         .ok_or("the archive isn't an extension (no usable manifest.json)")?;
     let name = crate::extensions::extension_folder_name(root, &info.name);
@@ -302,13 +354,27 @@ pub fn install_zip(zip: &[u8], root: &std::path::Path) -> Result<crate::extensio
 
 /// Replace an extension's folder with the contents of a verified archive.
 /// The folder is only touched once the archive is unpacked and readable.
+#[cfg(test)]
 pub fn install_zip_into(
     zip: &[u8],
     dest: &std::path::Path,
 ) -> Result<crate::extensions::ExtensionInfo, String> {
-    let staging = std::env::temp_dir().join(format!("inzone-ext-up-{}", std::process::id()));
+    install_zip_into_with_key(zip, dest, None)
+}
+
+/// Replace an extension's folder with a verified archive, stamping the Store
+/// public key into its manifest when one was verified.
+pub fn install_zip_into_with_key(
+    zip: &[u8],
+    dest: &std::path::Path,
+    key: Option<&[u8]>,
+) -> Result<crate::extensions::ExtensionInfo, String> {
+    let staging = staging_dir("inzone-ext-up");
     let _ = std::fs::remove_dir_all(&staging);
     unpack_zip(zip, &staging)?;
+    if let Some(key) = key {
+        set_manifest_key(&staging, key)?;
+    }
     crate::extensions::read_extension(&staging)
         .ok_or("the archive isn't an extension (no usable manifest.json)")?;
     if dest.exists() {
@@ -536,6 +602,41 @@ mod tests {
         let updated = install_zip_into(&zip, &existing).expect("update");
         assert_eq!(updated.id, "already-there");
         assert_ne!(updated.version, "0.0.1");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_store_key_is_stamped_into_the_manifest() {
+        use base64::Engine as _;
+        let dir = std::env::temp_dir().join(format!("inzone-key-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let root = dir.join("Extensions");
+        std::fs::create_dir_all(&root).unwrap();
+        let mut zip_bytes = Vec::new();
+        {
+            use std::io::Write;
+            let mut writer = zip::ZipWriter::new(std::io::Cursor::new(&mut zip_bytes));
+            let options: zip::write::SimpleFileOptions = zip::write::SimpleFileOptions::default();
+            writer.start_file("manifest.json", options).unwrap();
+            writer
+                .write_all(br#"{"manifest_version":3,"name":"Key test","version":"1.0"}"#)
+                .unwrap();
+            writer.finish().unwrap();
+        }
+        let key = b"a store public key";
+        let info = install_zip_with_key(&zip_bytes, &root, Some(key)).unwrap();
+        let manifest = std::fs::read_to_string(root.join(&info.id).join("manifest.json")).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+        assert_eq!(
+            value.get("key").and_then(|v| v.as_str()),
+            Some(base64::engine::general_purpose::STANDARD.encode(key).as_str())
+        );
+        assert_eq!(value.get("name").and_then(|v| v.as_str()), Some("Key test"));
+        // Without a key, the manifest is left as the archive wrote it.
+        let plain = install_zip_with_key(&zip_bytes, &root, None).unwrap();
+        let manifest = std::fs::read_to_string(root.join(&plain.id).join("manifest.json")).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+        assert!(value.get("key").is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

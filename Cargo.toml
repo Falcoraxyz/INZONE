@@ -1,6 +1,6 @@
 [package]
 name = "inzone"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 description = "INZONE: a small, fast, quiet web browser for Windows, in Rust."
 license = "MIT"

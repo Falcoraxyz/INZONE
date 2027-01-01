@@ -1,6 +1,6 @@
 {
-  "version": "0.2.0",
-  "url": "https://github.com/Falcoraxyz/INZONE/releases/download/v0.2.0/INZONE-Setup-0.2.0.exe",
-  "sha256": "69f0ef2af4bab203a352902081f835851b7820aa9079430a74b21b9d357821c3",
-  "notes": "INZONE 0.2.0 for Windows: extensions panel with Open for popups and options pages, plus fixes since 0.1.0."
+  "version": "0.2.1",
+  "url": "https://github.com/Falcoraxyz/INZONE/releases/download/v0.2.1/INZONE-Setup-0.2.1.exe",
+  "sha256": "6dd4c5505e76d768b49601e45d1d859e16dd43085d6d225899dc496ac64e2a37",
+  "notes": "INZONE 0.2.1 for Windows: fixes Web Store extension install/init (manifest key stamping) and opens extension popups as movable windows sized to the extension."
 }

@@ -998,6 +998,187 @@ pub struct ExtraWindow {
     pub hwnd: Option<isize>,
 }
 
+/// Chrome's extension popup bounds: big enough for a panel, small enough to
+/// sit beside the page it belongs to.
+pub const POPUP_MIN_W: f32 = 120.0;
+pub const POPUP_MIN_H: f32 = 80.0;
+pub const POPUP_MAX_W: f32 = 800.0;
+pub const POPUP_MAX_H: f32 = 600.0;
+pub const POPUP_INITIAL_W: f32 = 360.0;
+pub const POPUP_INITIAL_H: f32 = 480.0;
+
+/// A small top-level window showing one extension's popup page. It is not a
+/// tab: it has no sidebar or toolbars, moves like any other window, and fits
+/// itself to the page the extension draws.
+pub struct ExtensionPopup {
+    pub id: u64,
+    pub folder: String,
+    pub name: String,
+    pub page: String,
+    pub url: String,
+    /// Where the window opens on screen, in points.
+    pub position: [f32; 2],
+    pub hwnd: Option<isize>,
+    pub webview: Option<WebView>,
+    /// The page reports its content size here from the injected script.
+    pub measured: Arc<std::sync::Mutex<Option<(f32, f32)>>>,
+    /// The size last asked of the viewport, so each change is sent once.
+    pub applied_size: (f32, f32),
+    /// The last webview bounds, so native resizing follows the window.
+    pub last_bounds: Option<Rect>,
+    /// Replaces the placeholder page once the extension has a runtime id.
+    pub loading_page: bool,
+    /// Set once the window has been placed; after that the user can move it.
+    pub placed: bool,
+}
+
+/// Where an extension page should open once WebView2 names the extension.
+#[derive(Clone)]
+pub struct PendingExtensionOpen {
+    pub folder: String,
+    pub page: String,
+    pub name: String,
+    /// Some(id) for an extension popup window, None for a tab (options).
+    pub popup_id: Option<u64>,
+}
+
+pub fn extension_popup_viewport_id(id: u64) -> egui::ViewportId {
+    egui::ViewportId::from_hash_of(("inzone-extension-popup", id))
+}
+
+/// Fit a measured page size into the popup bounds Chrome uses.
+pub fn clamp_popup_size(width: f32, height: f32) -> (f32, f32) {
+    let w = if width.is_finite() && width > 0.0 { width } else { POPUP_INITIAL_W };
+    let h = if height.is_finite() && height > 0.0 { height } else { POPUP_INITIAL_H };
+    (
+        w.ceil().clamp(POPUP_MIN_W, POPUP_MAX_W),
+        h.ceil().clamp(POPUP_MIN_H, POPUP_MAX_H),
+    )
+}
+
+/// Place a popup beside the sidebar, near the bottom-left where the extensions
+/// button lives, keeping the whole window on the main window's screen.
+pub fn popup_anchor(
+    main_x: f32,
+    main_y: f32,
+    main_w: f32,
+    main_h: f32,
+    sidebar: f32,
+    popup_w: f32,
+    popup_h: f32,
+) -> [f32; 2] {
+    let x = (main_x + sidebar + 16.0)
+        .min(main_x + main_w - popup_w - 8.0)
+        .max(main_x + 8.0);
+    let y = (main_y + main_h - popup_h - 56.0).max(main_y + 8.0);
+    [x, y]
+}
+
+/// Store extensions whose manifest has no `"key"` yet get a folder-derived
+/// id in WebView2, which some extensions reject. These are worth fetching
+/// again once so their real Store id is stamped in.
+fn extension_key_repairs(
+    meta: &store::ExtensionMeta,
+    root: &std::path::Path,
+) -> Vec<(String, String)> {
+    meta.by_folder
+        .iter()
+        .filter_map(|(folder, rec)| {
+            if rec.store_id.is_empty() {
+                return None;
+            }
+            let text = std::fs::read_to_string(root.join(folder).join("manifest.json")).ok()?;
+            let manifest: Value = serde_json::from_str(&text).ok()?;
+            let has_key = manifest
+                .get("key")
+                .and_then(|v| v.as_str())
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false);
+            (!has_key).then(|| (folder.clone(), rec.store_id.clone()))
+        })
+        .collect()
+}
+
+/// The script a popup page gets before its own code: it measures the drawn
+/// content (ignoring fixed overlays and the viewport itself) and tells the
+/// browser whenever that changes, so the window can shrink or grow to fit.
+pub const POPUP_MEASURE_SCRIPT: &str = r#"
+(function () {
+  function measure() {
+    try {
+      var body = document.body;
+      if (!body) return;
+      var de = document.documentElement;
+      var num = function (v) { var n = parseFloat(v); return isFinite(n) ? n : 0; };
+      var visible = function (el) {
+        if (!el || el === body || el === de) return false;
+        var tag = el.tagName;
+        if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'LINK' || tag === 'META' || tag === 'TEMPLATE' || tag === 'HEAD') return false;
+        var r = el.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) return false;
+        for (var p = el; p && p !== body; p = p.parentElement) {
+          var cs = getComputedStyle(p);
+          if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+          if (cs.position === 'fixed' || cs.position === 'sticky') return false;
+        }
+        return true;
+      };
+      var maxR = 0, maxB = 0;
+      var use = function (el) {
+        if (!visible(el)) return;
+        var r = el.getBoundingClientRect();
+        // Ignore viewport-filling wrappers; we want the content's own size.
+        if (r.width >= window.innerWidth - 2 && r.height >= window.innerHeight - 2) return;
+        var right = Math.max(r.right, el.scrollWidth, el.offsetWidth);
+        var bottom = Math.max(r.bottom, el.scrollHeight, el.offsetHeight);
+        if (right > maxR) maxR = right;
+        if (bottom > maxB) maxB = bottom;
+      };
+      // Prefer the app root (common for extension popups), then body children.
+      var app = body.querySelector('#app') || body.querySelector('[role="main"]') || body.firstElementChild;
+      if (app) {
+        use(app);
+        var kids = app.querySelectorAll('*');
+        for (var i = 0; i < kids.length && i < 400; i++) use(kids[i]);
+      }
+      if (maxR <= 0 || maxB <= 0) {
+        var nodes = body.querySelectorAll('*');
+        for (var i = 0; i < nodes.length && i < 600; i++) use(nodes[i]);
+      }
+      if (maxR <= 0 || maxB <= 0) {
+        var r = body.getBoundingClientRect();
+        maxR = r.width; maxB = r.height;
+      }
+      var bs = getComputedStyle(body);
+      var w = Math.ceil(maxR + num(bs.marginRight));
+      var h = Math.ceil(maxB + num(bs.marginBottom));
+      if (w > 0 && h > 0 && window.ipc && window.ipc.postMessage) {
+        window.ipc.postMessage(JSON.stringify({ type: 'inzone-popup-size', w: w, h: h }));
+      }
+    } catch (e) {}
+  }
+  function start() {
+    measure();
+    try {
+      var ro = new ResizeObserver(function () { measure(); });
+      if (document.documentElement) ro.observe(document.documentElement);
+      if (document.body) ro.observe(document.body);
+      var app = document.getElementById('app');
+      if (app) ro.observe(app);
+      if (document.body) {
+        var mo = new MutationObserver(function () { measure(); });
+        mo.observe(document.body, { childList: true, subtree: true, attributes: true, characterData: true });
+      }
+    } catch (e) {}
+    setTimeout(measure, 150);
+    setTimeout(measure, 600);
+    setTimeout(measure, 1500);
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+  else start();
+})();
+"#;
+
 pub struct App {
     pub window: Arc<winit::window::Window>,
     pub repaint: egui::Context,
@@ -1019,6 +1200,9 @@ pub struct App {
     pub compact_open: bool,
     /// Windows beside the main one, and their UI state by id while not drawn.
     pub extra_windows: Vec<ExtraWindow>,
+    /// Extension popup windows, sized to their content and not parts of tabs.
+    pub extension_popups: Vec<ExtensionPopup>,
+    pub next_popup_id: u64,
     pub window_states: HashMap<u64, WindowState>,
     /// The window being drawn; 0 is the main one.
     pub drawing_window: u64,
@@ -1069,10 +1253,9 @@ pub struct App {
     /// The runtime id WebView2 gave each loaded extension folder, so its
     /// pages (popup, options) can be opened at chrome-extension://<id>/...
     pub extension_runtime_ids: Arc<std::sync::Mutex<HashMap<String, String>>>,
-    /// An extension page waiting for WebView2 to finish loading it: folder
-    /// name, page path and the name to show on the tab. Opened as soon as
-    /// its runtime id is known.
-    pub pending_extension_open: Option<(String, String, String)>,
+    /// An extension page waiting for WebView2 to finish loading it. Opened as
+    /// soon as its runtime id is known.
+    pub pending_extension_open: Option<PendingExtensionOpen>,
     /// A Web Store install running on a worker thread, and the Store id it
     /// is for (taken when it finishes).
     pub extension_install_rx:
@@ -1082,6 +1265,8 @@ pub struct App {
     pub extension_meta: store::ExtensionMeta,
     /// A round of extension updates running on a worker thread.
     pub extension_update_rx: Option<std::sync::mpsc::Receiver<ExtensionUpdate>>,
+    /// A one-time repair of older Store installs that lack their manifest key.
+    pub extension_repair_rx: Option<std::sync::mpsc::Receiver<bool>>,
     /// A round of filter-list downloads running on a worker thread.
     pub filter_update_rx: Option<std::sync::mpsc::Receiver<Result<usize, String>>>,
     /// A connection check running on a worker thread: the exit address.
@@ -1179,6 +1364,34 @@ impl App {
         let folders = store.load_folders();
         let extensions = extensions::list_extensions(&store.extensions_dir);
         let extension_meta = store.load_extension_meta();
+        // Older Store installs were unpacked before the CRX key was kept.
+        // Fetch them once more so WebView2 gives them their real Store id.
+        let repair_plan = extension_key_repairs(&extension_meta, &store.extensions_dir);
+        let extension_repair_rx = if repair_plan.is_empty() {
+            None
+        } else {
+            let root = store.extensions_dir.clone();
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let mut changed = false;
+                for (folder, store_id) in repair_plan {
+                    let result = crate::webstore::fetch_crx(&store_id)
+                        .and_then(|crx| crate::webstore::verify_crx_with_key(&crx))
+                        .and_then(|(zip, key)| {
+                            crate::webstore::install_zip_into_with_key(
+                                &zip,
+                                &root.join(&folder),
+                                Some(&key),
+                            )
+                        });
+                    if result.is_ok() {
+                        changed = true;
+                    }
+                }
+                let _ = tx.send(changed);
+            });
+            Some(rx)
+        };
         let filters = Arc::new(crate::filters::load_folder(&store.filters_dir));
         let mut history = store.load_history();
         history.sort_by_key(|h| h.visited_at);
@@ -1427,6 +1640,8 @@ impl App {
             next_space_id,
             compact_open: false,
             extra_windows,
+            extension_popups: Vec::new(),
+            next_popup_id: 1,
             window_states,
             drawing_window: 0,
             window_hwnds,
@@ -1463,6 +1678,7 @@ impl App {
             extension_install_store: None,
             extension_meta,
             extension_update_rx: None,
+            extension_repair_rx,
             filter_update_rx: None,
             proxy_check_rx: None,
             bookmark_folder: None,
@@ -1703,6 +1919,20 @@ impl App {
                         Icon::Check
                     },
                 );
+            }
+        }
+        // The one-time repair of older Store installs missing their key.
+        if let Some(rx) = &self.extension_repair_rx {
+            if let Ok(changed) = rx.try_recv() {
+                self.extension_repair_rx = None;
+                if changed {
+                    if let Ok(mut ids) = self.extension_runtime_ids.lock() {
+                        ids.clear();
+                    }
+                    self.refresh_extensions();
+                    self.rebuild_webviews();
+                    ctx.request_repaint();
+                }
             }
         }
         // A round of filter-list downloads that finished.
@@ -4229,38 +4459,65 @@ impl App {
         self.start_extension_install(id, ctx);
     }
 
-    /// The chrome-extension:// address of an extension's own page: its popup,
-    /// or its options page when it has no popup. None until WebView2 has
-    /// loaded it and named its runtime id.
-    pub fn extension_popup_url(&self, ext: &ExtensionInfo) -> Option<String> {
-        let page = ext.popup.as_deref().or(ext.options.as_deref())?;
+    /// The chrome-extension:// address of one of an extension's pages. None
+    /// until WebView2 has loaded it and named its runtime id.
+    pub fn extension_page_url(&self, folder: &str, page: &str) -> Option<String> {
         let ids = self.extension_runtime_ids.lock().ok()?;
-        let id = ids.get(&ext.id)?;
+        let id = ids.get(folder)?;
         Some(format!("chrome-extension://{id}/{page}"))
     }
 
-    /// Open an extension's popup (or options page) in a new tab.
+    /// Where a popup window should open: beside the sidebar near the
+    /// bottom-left extensions button, on the main window's screen.
+    fn popup_anchor_now(&self, w: f32, h: f32) -> [f32; 2] {
+        let ppp = self.repaint.pixels_per_point();
+        let (x, y) = self
+            .window
+            .outer_position()
+            .map(|p| (p.x as f32 / ppp, p.y as f32 / ppp))
+            .unwrap_or((80.0, 80.0));
+        let inner = self.window.inner_size();
+        let main_w = inner.width as f32 / self.window.scale_factor() as f32;
+        let main_h = inner.height as f32 / self.window.scale_factor() as f32;
+        let sidebar = if self.prefs.sidebar_visible && !self.is_compact(&self.repaint) {
+            236.0
+        } else {
+            0.0
+        };
+        popup_anchor(x, y, main_w, main_h, sidebar, w, h)
+    }
+
+    /// Open an extension: its popup as a small window of its own sized to the
+    /// page, or its options page in a tab when it has no popup.
     pub fn open_extension(&mut self, ext: &ExtensionInfo, ctx: &egui::Context) {
         if !self.is_extension_enabled(&ext.id) {
             self.toast(crate::i18n::tr("Turn the extension on first"), Icon::Warning);
             return;
         }
-        if ext.popup.is_none() && ext.options.is_none() {
+        if let Some(page) = ext.popup.clone() {
+            self.open_extension_popup(ext, page, ctx);
+            return;
+        }
+        let Some(page) = ext.options.clone() else {
             self.toast(
                 crate::i18n::tr("This extension has no page to open"),
                 Icon::Warning,
             );
             return;
-        }
-        if let Some(url) = self.extension_popup_url(ext) {
+        };
+        if let Some(url) = self.extension_page_url(&ext.id, &page) {
             self.navigate_new_tab(url, false, ctx);
             return;
         }
         // No webview has loaded extensions yet (the home tab is drawn by
         // egui alone). A blank page view starts WebView2's extension loader;
         // the poll opens the page as soon as it has its runtime id.
-        let page = ext.popup.clone().or_else(|| ext.options.clone()).unwrap_or_default();
-        self.pending_extension_open = Some((ext.id.clone(), page, ext.name.clone()));
+        self.pending_extension_open = Some(PendingExtensionOpen {
+            folder: ext.id.clone(),
+            page,
+            name: ext.name.clone(),
+            popup_id: None,
+        });
         let has_live = self
             .tabs
             .iter()
@@ -4272,31 +4529,102 @@ impl App {
         ctx.request_repaint();
     }
 
+    /// Show an extension popup in its own small window. Opening the same
+    /// extension again closes the popup, like a toolbar button.
+    fn open_extension_popup(&mut self, ext: &ExtensionInfo, page: String, ctx: &egui::Context) {
+        if let Some(existing) = self.extension_popups.iter().find(|p| p.folder == ext.id) {
+            let id = existing.id;
+            self.close_extension_popup(id, ctx);
+            return;
+        }
+        let id = self.next_popup_id;
+        self.next_popup_id += 1;
+        let known = self.extension_page_url(&ext.id, &page);
+        let size = (POPUP_INITIAL_W, POPUP_INITIAL_H);
+        let position = self.popup_anchor_now(size.0, size.1);
+        self.extension_popups.push(ExtensionPopup {
+            id,
+            folder: ext.id.clone(),
+            name: ext.name.clone(),
+            page: page.clone(),
+            url: known.clone().unwrap_or_default(),
+            position,
+            hwnd: None,
+            webview: None,
+            measured: Arc::new(std::sync::Mutex::new(None)),
+            applied_size: size,
+            last_bounds: None,
+            loading_page: known.is_none(),
+            placed: false,
+        });
+        if known.is_none() {
+            self.pending_extension_open = Some(PendingExtensionOpen {
+                folder: ext.id.clone(),
+                page,
+                name: ext.name.clone(),
+                popup_id: Some(id),
+            });
+            self.toast(crate::i18n::tr("Opening the extension…"), Icon::Puzzle);
+        }
+        ctx.request_repaint();
+    }
+
+    /// Close a popup window and forget its page.
+    pub fn close_extension_popup(&mut self, id: u64, ctx: &egui::Context) {
+        ctx.send_viewport_cmd_to(
+            extension_popup_viewport_id(id),
+            ViewportCommand::Close,
+        );
+        self.extension_popups.retain(|p| p.id != id);
+        if self
+            .pending_extension_open
+            .as_ref()
+            .and_then(|p| p.popup_id)
+            == Some(id)
+        {
+            self.pending_extension_open = None;
+        }
+        ctx.request_repaint();
+    }
+
     /// Open an extension page once WebView2 has told us its runtime id.
     fn poll_pending_extension_open(&mut self, ctx: &egui::Context) {
-        let Some((folder, page, name)) = self.pending_extension_open.clone() else {
+        let Some(pending) = self.pending_extension_open.clone() else {
             return;
         };
         let id = self
             .extension_runtime_ids
             .lock()
             .ok()
-            .and_then(|map| map.get(&folder).cloned());
+            .and_then(|map| map.get(&pending.folder).cloned());
         let Some(id) = id else {
             // Keep frames coming while the loader runs.
             ctx.request_repaint_after(Duration::from_millis(80));
             return;
         };
         self.pending_extension_open = None;
-        let url = format!("chrome-extension://{id}/{page}");
+        let url = format!("chrome-extension://{id}/{}", pending.page);
+        if let Some(popup_id) = pending.popup_id {
+            if let Some(popup) = self.extension_popups.iter_mut().find(|p| p.id == popup_id) {
+                popup.url = url.clone();
+                popup.loading_page = false;
+                if let Some(wv) = &popup.webview {
+                    let _ = wv.load_url(&url);
+                } else {
+                    popup.loading_page = true;
+                }
+            }
+            ctx.request_repaint();
+            return;
+        }
         let idx = self.active;
         if let Some(tab) = self.tabs.get_mut(idx) {
             let pane = tab.focused_mut();
             pane.url = url.clone();
-            pane.title = if name.trim().is_empty() {
+            pane.title = if pending.name.trim().is_empty() {
                 logic::title_from_url(&url)
             } else {
-                name.clone()
+                pending.name.clone()
             };
             pane.reading = false;
             pane.loading = true;
@@ -4307,6 +4635,214 @@ impl App {
         self.ensure_focused_webview();
         self.update_window_title();
         ctx.request_repaint();
+    }
+
+    /// Build the page engine inside a popup window. It loads extensions into
+    /// the shared WebView2 profile just like a tab's view, so a popup works
+    /// even when it is the first view in the process.
+    fn create_popup_webview(&mut self, id: u64, hwnd: isize, area: Rect) -> Option<WebView> {
+        let popup = self.extension_popups.iter().find(|p| p.id == id)?;
+        let url = popup.url.clone();
+        let measured = popup.measured.clone();
+        let theme = self.wv_theme();
+        let bus = self.bus.clone();
+        let ctx = self.repaint.clone();
+        let measure_ctx = ctx.clone();
+        let ipc = move |req: wry::http::Request<String>| {
+            let Ok(value) = serde_json::from_str::<Value>(req.body()) else {
+                return;
+            };
+            if value.get("type").and_then(|v| v.as_str()) != Some("inzone-popup-size") {
+                return;
+            }
+            let w = value.get("w").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+            let h = value.get("h").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32;
+            if w > 0.0 && h > 0.0 {
+                if let Ok(mut slot) = measured.lock() {
+                    *slot = Some((w, h));
+                }
+                measure_ctx.request_repaint();
+                measure_ctx.request_repaint_after(Duration::from_millis(120));
+            }
+        };
+        let new_window = {
+            let bus = bus.clone();
+            let ctx = ctx.clone();
+            move |url: String, _features: wry::NewWindowFeatures| {
+                push_event(&bus, &ctx, UiEvent::NewWindow(url));
+                NewWindowResponse::Deny
+            }
+        };
+        let mut initial = String::from(POPUP_MEASURE_SCRIPT);
+        initial.push('\n');
+        initial.push_str(&scripts::init_script(
+            self.prefs.adblock,
+            &self.prefs.shield_paused,
+            &keys::all_combos(&self.prefs.shortcuts),
+            &keys::combo_for(keys::Action::FloatVideo, &self.prefs.shortcuts),
+        ));
+        let mut builder = WebViewBuilder::new_with_web_context(&mut self.web_context)
+            .with_bounds(wv_rect(area))
+            .with_visible(false)
+            .with_browser_extensions_enabled(true)
+            .with_theme(theme)
+            .with_browser_accelerator_keys(false)
+            .with_autoplay(true)
+            .with_devtools(true)
+            .with_initialization_script(initial)
+            .with_ipc_handler(ipc)
+            .with_new_window_req_handler(new_window)
+            .with_navigation_handler(|_url| true);
+        if let Ok(Some(proxy)) = logic::parse_proxy(&self.prefs.proxy) {
+            let endpoint = wry::ProxyEndpoint {
+                host: proxy.host,
+                port: proxy.port,
+            };
+            builder = builder.with_proxy_config(if proxy.socks {
+                wry::ProxyConfig::Socks5(endpoint)
+            } else {
+                wry::ProxyConfig::Http(endpoint)
+            });
+        }
+        if !self.prefs.user_agent.trim().is_empty() {
+            builder = builder.with_user_agent(self.prefs.user_agent.trim().to_string());
+        }
+        let wv = match builder.build_as_child(&RawHwnd(hwnd)) {
+            Ok(wv) => wv,
+            Err(_) => {
+                return None;
+            }
+        };
+        // Register extensions before loading a chrome-extension:// page.
+        let _ = extensions::load_into(
+            &wv,
+            &self.store.extensions_dir,
+            &self.prefs.extensions_disabled,
+            self.extension_errors.clone(),
+            self.extension_runtime_ids.clone(),
+        );
+        let _ = wv.load_url(&url);
+        let _ = wv.set_visible(true);
+        let _ = wv.focus();
+        Some(wv)
+    }
+
+    /// Draw every extension popup window: just the page, with the OS frame
+    /// for moving and closing it. Each changes size when its page reports a
+    /// new content size.
+    pub fn draw_popup_windows(&mut self, ctx: &egui::Context) {
+        let ids: Vec<u64> = self.extension_popups.iter().map(|p| p.id).collect();
+        for id in ids {
+            self.draw_popup_window(ctx, id);
+        }
+    }
+
+    fn draw_popup_window(&mut self, ctx: &egui::Context, id: u64) {
+        let Some(popup) = self.extension_popups.iter().find(|p| p.id == id) else {
+            return;
+        };
+        let title = format!("{} · {}", popup.name, APP_NAME);
+        let position = popup.position;
+        let initial = popup.applied_size;
+        let placed = popup.placed;
+        let viewport_id = extension_popup_viewport_id(id);
+        let mut builder = egui::ViewportBuilder::default()
+            .with_title(title.clone())
+            .with_min_inner_size([POPUP_MIN_W, POPUP_MIN_H])
+            .with_max_inner_size([POPUP_MAX_W, POPUP_MAX_H]);
+        if !placed {
+            builder = builder
+                .with_inner_size([initial.0, initial.1])
+                .with_position(position);
+        }
+        let mut close = false;
+        ctx.show_viewport_immediate(viewport_id, builder, |ui, class| {
+            if class == egui::ViewportClass::EmbeddedWindow {
+                return;
+            }
+            let vctx = ui.ctx().clone();
+            let full = ui.max_rect();
+            ui.painter().rect_filled(full, 0.0, self.pal.ground);
+            let Some(index) = self.extension_popups.iter().position(|p| p.id == id) else {
+                return;
+            };
+            if !self.extension_popups[index].placed && full.width() > 1.0 {
+                self.extension_popups[index].placed = true;
+            }
+            if self.extension_popups[index].hwnd.is_none() {
+                if let Some(hwnd) = find_window(&title) {
+                    self.extension_popups[index].hwnd = Some(hwnd);
+                }
+            }
+            let hwnd = self.extension_popups[index].hwnd;
+            if self.extension_popups[index].webview.is_none() {
+                if let Some(hwnd) = hwnd {
+                    if let Some(wv) = self.create_popup_webview(id, hwnd, full) {
+                        if let Some(p) = self.extension_popups.iter_mut().find(|p| p.id == id) {
+                            p.webview = Some(wv);
+                            p.last_bounds = Some(full);
+                        }
+                    }
+                }
+            } else {
+                let needs_bounds = self.extension_popups[index].last_bounds != Some(full);
+                if let Some(wv) = &self.extension_popups[index].webview {
+                    if needs_bounds {
+                        let _ = wv.set_bounds(wv_rect(full));
+                    }
+                    let _ = wv.set_visible(true);
+                }
+                if needs_bounds {
+                    self.extension_popups[index].last_bounds = Some(full);
+                }
+            }
+            // A freshly loaded page can replace its initial state once it
+            // has its runtime id.
+            if self.extension_popups[index].loading_page {
+                if let Some(url) = self.extension_page_url(
+                    &self.extension_popups[index].folder.clone(),
+                    &self.extension_popups[index].page.clone(),
+                ) {
+                    if let Some(p) = self.extension_popups.iter_mut().find(|p| p.id == id) {
+                        p.url = url.clone();
+                        p.loading_page = false;
+                        if let Some(wv) = &p.webview {
+                            let _ = wv.load_url(&url);
+                        }
+                    }
+                }
+            }
+            // Fit the window to the content size the page reported.
+            let measured = self
+                .extension_popups
+                .iter()
+                .find(|p| p.id == id)
+                .and_then(|p| p.measured.lock().ok().and_then(|mut m| m.take()));
+            if let Some((w, h)) = measured {
+                let (w, h) = clamp_popup_size(w, h);
+                let current = self
+                    .extension_popups
+                    .iter()
+                    .find(|p| p.id == id)
+                    .map(|p| p.applied_size)
+                    .unwrap_or((w, h));
+                if (w - current.0).abs() > 0.5 || (h - current.1).abs() > 0.5 {
+                    if let Some(p) = self.extension_popups.iter_mut().find(|p| p.id == id) {
+                        p.applied_size = (w, h);
+                    }
+                    vctx.send_viewport_cmd(ViewportCommand::InnerSize(egui::vec2(w, h)));
+                }
+            }
+            if vctx.input(|i| i.viewport().close_requested()) {
+                close = true;
+            }
+            // Keep frames coming while waiting for the window handle or a
+            // fresh measurement from the page.
+            vctx.request_repaint_after(Duration::from_millis(150));
+        });
+        if close {
+            self.close_extension_popup(id, ctx);
+        }
     }
 
     /// Download, check and install a Store extension by its id, on a worker
@@ -4321,8 +4857,10 @@ impl App {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let result = crate::webstore::fetch_crx(&id)
-                .and_then(|crx| crate::webstore::verify_crx(&crx))
-                .and_then(|zip| crate::webstore::install_zip(&zip, &root));
+                .and_then(|crx| crate::webstore::verify_crx_with_key(&crx))
+                .and_then(|(zip, key)| {
+                    crate::webstore::install_zip_with_key(&zip, &root, Some(&key))
+                });
             let _ = tx.send(result);
         });
         self.extension_install_rx = Some(rx);
@@ -4370,9 +4908,13 @@ impl App {
             for (folder, store_id, installed_version) in plan {
                 outcome.checked += 1;
                 let result = crate::webstore::fetch_crx(&store_id)
-                    .and_then(|crx| crate::webstore::verify_crx(&crx))
-                    .and_then(|zip| {
-                        crate::webstore::install_zip_into(&zip, &root.join(&folder))
+                    .and_then(|crx| crate::webstore::verify_crx_with_key(&crx))
+                    .and_then(|(zip, key)| {
+                        crate::webstore::install_zip_into_with_key(
+                            &zip,
+                            &root.join(&folder),
+                            Some(&key),
+                        )
                     });
                 match result {
                     Ok(info) => {
@@ -5554,6 +6096,7 @@ impl eframe::App for App {
         self.on_new_frame(&ctx);
         self.draw_window(ui);
         self.draw_extra_windows(&ctx);
+        self.draw_popup_windows(&ctx);
         self.tick_persistence(&ctx);
     }
 }
@@ -7322,6 +7865,61 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn popup_sizes_follow_the_page_and_chrome_bounds() {
+        assert_eq!(clamp_popup_size(250.2, 500.0), (251.0, 500.0));
+        assert_eq!(clamp_popup_size(10.0, 10.0), (POPUP_MIN_W, POPUP_MIN_H));
+        assert_eq!(clamp_popup_size(2000.0, 2000.0), (POPUP_MAX_W, POPUP_MAX_H));
+        // Missing or broken measurements keep a usable default.
+        assert_eq!(clamp_popup_size(0.0, f32::NAN), (POPUP_INITIAL_W, POPUP_INITIAL_H));
+    }
+
+    #[test]
+    fn a_popup_opens_beside_the_sidebar_and_stays_on_screen() {
+        let p = popup_anchor(100.0, 80.0, 1400.0, 900.0, 236.0, 250.0, 500.0);
+        assert_eq!(p, [352.0, 424.0]);
+        // A window smaller than the popup still gives a sane top-left.
+        let p = popup_anchor(0.0, 0.0, 200.0, 200.0, 0.0, 360.0, 480.0);
+        assert_eq!(p, [8.0, 8.0]);
+    }
+
+    #[test]
+    fn older_store_installs_without_a_key_are_repaired() {
+        let root = std::env::temp_dir().join(format!(
+            "inzone-repair-{}-{}",
+            std::process::id(),
+            now_unix()
+        ));
+        std::fs::create_dir_all(root.join("with-key")).unwrap();
+        std::fs::create_dir_all(root.join("no-key")).unwrap();
+        std::fs::write(
+            root.join("with-key").join("manifest.json"),
+            r#"{"manifest_version":3,"name":"A","key":"abc"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("no-key").join("manifest.json"),
+            r#"{"manifest_version":3,"name":"B"}"#,
+        )
+        .unwrap();
+        let mut meta = store::ExtensionMeta::default();
+        meta.by_folder.insert(
+            "with-key".into(),
+            store::ExtensionRecord { store_id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(), version: "1".into() },
+        );
+        meta.by_folder.insert(
+            "no-key".into(),
+            store::ExtensionRecord { store_id: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into(), version: "1".into() },
+        );
+        meta.by_folder.insert(
+            "hand-added".into(),
+            store::ExtensionRecord { store_id: String::new(), version: "1".into() },
+        );
+        let plan = extension_key_repairs(&meta, &root);
+        assert_eq!(plan, vec![("no-key".to_string(), "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_string())]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn ipc_messages_become_events() {
