@@ -65,6 +65,35 @@ pub fn extension_id_from_url(text: &str) -> Option<String> {
     if is_extension_id(&last) { Some(last) } else { None }
 }
 
+/// The extension id inside a Web Store CRX download address. Clicking "Add to
+/// Chrome" in the store starts one of these in the page; the app takes it over
+/// and installs the extension itself.
+pub fn extension_id_from_download_url(text: &str) -> Option<String> {
+    let url = url::Url::parse(text.trim()).ok()?;
+    // clients2.google.com/service/update2/crx?...&x=id%3D<id>%26uc
+    // Google answers browsers it doesn't know (and old versions) through
+    // permanently-removed.invalid, with the same query.
+    if let Some((_, x)) = url.query_pairs().find(|(k, _)| k == "x") {
+        if let Some(rest) = x.strip_prefix("id=") {
+            let id = rest.split('&').next().unwrap_or("");
+            if is_extension_id(id) {
+                return Some(id.to_string());
+            }
+        }
+    }
+    // The direct blob address .../<ID>_<version>.crx, in upper case.
+    let host = url.host_str()?.to_ascii_lowercase();
+    if host.ends_with(".googleusercontent.com") {
+        let name = url.path_segments()?.next_back()?.to_ascii_lowercase();
+        if let Some((candidate, _)) = name.split_once('_') {
+            if is_extension_id(candidate) {
+                return Some(candidate.to_string());
+            }
+        }
+    }
+    None
+}
+
 /// Where the Web Store serves an extension's CRX to a browser like this one.
 /// The version is the browser it claims to be: the service answers 204 to
 /// versions it thinks are too old for some extensions.
@@ -372,6 +401,35 @@ mod tests {
         let dl = download_url(id);
         assert!(dl.starts_with("https://clients2.google.com/service/update2/crx?"));
         assert!(dl.contains(&format!("id%3D{id}")));
+    }
+
+    #[test]
+    fn crx_download_addresses_name_the_extension() {
+        let id = "pphgdbgldlmicfdkhondlafkiomnelnk";
+        // What clicking "Add to Chrome" starts in WebView2.
+        assert_eq!(
+            extension_id_from_download_url(&format!(
+                "https://permanently-removed.invalid/?response=redirect&os=win&arch=x64&prod=chromiumcrx&prodchannel=&prodversion=159.0.4402.78&lang=en-US&acceptformat=crx3,puff&x=id%3D{id}%26installsource%3Dondemand%26uc"
+            )),
+            Some(id.to_string())
+        );
+        assert_eq!(
+            extension_id_from_download_url(&format!(
+                "https://clients2.google.com/service/update2/crx?response=redirect&prodversion=131.0.6778.86&acceptformat=crx2,crx3&x=id%3D{id}%26uc"
+            )),
+            Some(id.to_string())
+        );
+        assert_eq!(
+            extension_id_from_download_url(&format!(
+                "https://clients2.googleusercontent.com/crx/blobs/abc/{}_1_19_0_0.crx",
+                id.to_ascii_uppercase()
+            )),
+            Some(id.to_string())
+        );
+        // Ordinary downloads are not extensions.
+        assert_eq!(extension_id_from_download_url("https://example.com/a.crx"), None);
+        assert_eq!(extension_id_from_download_url("https://example.com/?x=id%3Dshort%26uc"), None);
+        assert_eq!(extension_id_from_download_url("not a url"), None);
     }
 
     #[test]

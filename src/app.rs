@@ -649,6 +649,8 @@ pub enum UiEvent {
     ReaderResult { pane: u64, ok: bool, error: String },
     /// Picture-in-picture was asked for: did it work, and was it to close it.
     Pip { ok: bool, off: bool },
+    /// The store page started a CRX download: install that extension instead.
+    StoreExtension { id: String },
     DownloadStarted { url: String, filename: String, path: String, private: bool },
     DownloadCompleted { url: String, path: Option<String>, success: bool, private: bool },
     /// A live download operation was created, by its id.
@@ -2292,6 +2294,7 @@ impl App {
                     self.toast(crate::i18n::tr("Video floated · Ctrl+Shift+P again to put it back"), Icon::Check);
                 }
             }
+            UiEvent::StoreExtension { id } => self.start_extension_install(id, ctx),
             UiEvent::DownloadStarted {
                 url,
                 filename,
@@ -2737,6 +2740,12 @@ impl App {
             let ctx = ctx.clone();
             let dir = downloads_dir.clone();
             move |url: String, path: &mut PathBuf| -> bool {
+                // "Add to Chrome" on the store starts a CRX download that
+                // WebView2 cannot finish. Stop it and install it ourselves.
+                if let Some(id) = crate::webstore::extension_id_from_download_url(&url) {
+                    push_event(&bus, &ctx, UiEvent::StoreExtension { id });
+                    return false;
+                }
                 let suggested = path
                     .file_name()
                     .and_then(|s| s.to_str())
@@ -4171,6 +4180,16 @@ impl App {
             );
             return;
         };
+        self.start_extension_install(id, ctx);
+    }
+
+    /// Download, check and install a Store extension by its id, on a worker
+    /// thread. The page's own "Add to Chrome" click lands here too.
+    pub fn start_extension_install(&mut self, id: String, ctx: &egui::Context) {
+        if self.extension_install_rx.is_some() {
+            self.toast(crate::i18n::tr("An extension is already being installed"), Icon::Warning);
+            return;
+        }
         let root = self.store.extensions_dir.clone();
         let remembered_id = id.clone();
         let (tx, rx) = std::sync::mpsc::channel();

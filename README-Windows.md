@@ -98,7 +98,12 @@ page scripts.
 - **Extensions**: unpacked Chrome-style extensions load from the data
   folder's `Extensions` directory. Settings › Extensions adds one from a
   folder, removes one, or opens the folder; pages reload with the change.
-  This is WebView2's own extension support (manifest v2 and v3).
+  This is WebView2's own extension support (manifest v2 and v3). Extensions
+  from the Chrome Web Store install from the store page's **Add to Chrome**
+  button (INZONE takes over the CRX download, checks its signature and unpacks
+  it) or from `>install extension` with a store link on the clipboard;
+  `>update extensions` checks installed store extensions for newer versions.
+  Managed extensions can also be reloaded by hand from the data folder.
 - **Passwords and form filling** through WebView2's own manager: it offers to
   save a sign-in once it works and fills it next time. Everything stays in the
   local WebView2 profile, encrypted by Windows; the switch is in Settings and
