@@ -366,6 +366,11 @@ const INDONESIAN: &[(&str, &str)] = &[
     ("Search with", "Cari dengan"),
     // ----- Toasts -----
     ("Update ready, restarting into the installer…", "Pembaruan siap, memulai ulang ke installer…"),
+    ("Update ready, opening the installer…", "Pembaruan siap, membuka installer…"),
+    ("Couldn't open the installer", "Gagal membuka installer"),
+    ("Update download failed", "Unduhan pembaruan gagal"),
+    ("The update is already downloading", "Pembaruan sedang diunduh"),
+    ("is ready to install", "siap dipasang"),
     ("No update to install", "Tidak ada pembaruan untuk dipasang"),
     ("Downloading the update…", "Mengunduh pembaruan…"),
     ("No video to float here", "Tidak ada video untuk diapungkan di sini"),

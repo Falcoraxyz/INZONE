@@ -2046,12 +2046,26 @@ impl App {
             if let Ok(result) = rx.try_recv() {
                 self.update_download_rx = None;
                 match result {
-                    Ok(path) => {
-                        self.toast(crate::i18n::tr("Update ready, restarting into the installer…"), Icon::Check);
-                        let _ = std::process::Command::new(path).spawn();
-                    }
-                    Err(err) => self.toast(err, Icon::Warning),
+                    Ok(path) => match std::process::Command::new(&path).spawn() {
+                        Ok(_) => self.toast(
+                            crate::i18n::tr("Update ready, opening the installer…"),
+                            Icon::Check,
+                        ),
+                        Err(err) => self.toast(
+                            format!(
+                                "{}: {err} · {}",
+                                crate::i18n::tr("Couldn't open the installer"),
+                                path.display()
+                            ),
+                            Icon::Warning,
+                        ),
+                    },
+                    Err(err) => self.toast(
+                        format!("{}: {err}", crate::i18n::tr("Update download failed")),
+                        Icon::Warning,
+                    ),
                 }
+                self.repaint.request_repaint();
             }
         }
         let due = self
@@ -2109,12 +2123,13 @@ impl App {
 
     /// Download the found release in the background, check its hash, and hand
     /// it to the installer (which closes this copy itself).
-    pub fn install_update(&mut self) {
+    pub fn install_update(&mut self, ctx: &egui::Context) {
         let Some(info) = self.update.clone() else {
             self.toast(crate::i18n::tr("No update to install"), Icon::Check);
             return;
         };
         if self.update_download_rx.is_some() {
+            self.toast(crate::i18n::tr("The update is already downloading"), Icon::Download);
             return;
         }
         let dest = self
@@ -2122,6 +2137,22 @@ impl App {
             .dir
             .join("updates")
             .join(format!("inzone-setup-{}.exe", info.version));
+        if dest.is_file() {
+            // A previous try may have finished after an error elsewhere.
+            match std::process::Command::new(&dest).spawn() {
+                Ok(_) => {
+                    self.toast(
+                        crate::i18n::tr("Update ready, opening the installer…"),
+                        Icon::Check,
+                    );
+                    ctx.request_repaint();
+                    return;
+                }
+                Err(_) => {
+                    let _ = std::fs::remove_file(&dest);
+                }
+            }
+        }
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let result = update::download_verified(&info.url, &dest, &info.sha256)
@@ -2130,6 +2161,7 @@ impl App {
         });
         self.update_download_rx = Some(rx);
         self.toast(crate::i18n::tr("Downloading the update…"), Icon::Download);
+        ctx.request_repaint();
     }
 
     /// Ask the search engine for suggestions once the text has settled, and
@@ -5299,7 +5331,7 @@ impl App {
                 self.open_external_path(&dir, false, ctx);
             }
             PaletteAct::CopyAddress => self.copy_address(ctx),
-            PaletteAct::InstallUpdate => self.install_update(),
+            PaletteAct::InstallUpdate => self.install_update(ctx),
             PaletteAct::NewSpace => self.new_space(ctx),
             PaletteAct::NextSpace => self.cycle_space(1, ctx),
             PaletteAct::CloseSpace => {

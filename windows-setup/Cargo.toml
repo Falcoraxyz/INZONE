@@ -12,7 +12,11 @@ path = "src/main.rs"
 # A package of its own: it is built after the browser, whose exe it carries.
 [workspace]
 
+[dependencies]
+flate2 = "1"
+
 [build-dependencies]
+flate2 = "1"
 winresource = "0.1"
 
 [profile.release]

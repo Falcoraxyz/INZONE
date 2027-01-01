@@ -6,13 +6,19 @@
 //! launch).
 
 use std::ffi::{OsStr, c_void};
+use std::io::Read;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const APP_NAME: &str = "INZONE";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const APP_BYTES: &[u8] = include_bytes!("../../target/release/inzone.exe");
+const APP_BYTES: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/inzone.exe.z"));
+const APP_SIZE_TEXT: &str = env!("INZONE_APP_BYTES");
+
+fn app_size() -> usize {
+    APP_SIZE_TEXT.parse().unwrap_or(0)
+}
 const LICENSE: &str = include_str!("../../LICENSE");
 const UNINSTALL_VBS: &str = include_str!("uninstall.vbs");
 
@@ -126,6 +132,15 @@ fn reg_add(key: &str, name: &str, kind: &str, value: &str) {
     );
 }
 
+/// The browser, unpacked from what this exe carries.
+fn unpack_app() -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(app_size());
+    flate2::read::ZlibDecoder::new(APP_BYTES)
+        .read_to_end(&mut out)
+        .map_err(|e| format!("Couldn't unpack the app:\n{e}"))?;
+    Ok(out)
+}
+
 fn write_registry(dir: &Path, exe: &Path, uninstaller: &Path) {
     let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\INZONE";
     let dir_text = dir.display().to_string();
@@ -146,7 +161,7 @@ fn write_registry(dir: &Path, exe: &Path, uninstaller: &Path) {
         key,
         "EstimatedSize",
         "REG_DWORD",
-        &format!("{}", APP_BYTES.len() / 1024),
+        &format!("{}", app_size() / 1024),
     );
 }
 
@@ -201,7 +216,8 @@ fn install(silent: bool) -> Result<(), String> {
 
     std::fs::create_dir_all(&dir)
         .map_err(|e| format!("Couldn't create {}:\n{e}", dir.display()))?;
-    std::fs::write(&exe, APP_BYTES).map_err(|e| format!("Couldn't write the app:\n{e}"))?;
+    let app = unpack_app()?;
+    std::fs::write(&exe, &app).map_err(|e| format!("Couldn't write the app:\n{e}"))?;
     std::fs::write(dir.join("LICENSE.txt"), LICENSE)
         .map_err(|e| format!("Couldn't write the license:\n{e}"))?;
     std::fs::write(&uninstaller, UNINSTALL_VBS.replace('\n', "\r\n"))

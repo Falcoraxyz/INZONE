@@ -1781,6 +1781,7 @@ enum SettingsAct {
     ApplyNetwork,
     CheckProxy,
     CheckUpdates,
+    InstallUpdate,
 }
 
 fn draw_settings(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
@@ -2290,13 +2291,54 @@ fn draw_settings(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
                 }
             }
             {
-                let r = slot(ui, 40.0, inner_w, offset);
+                let update_version = app.update.as_ref().map(|u| u.version.clone());
+                let downloading = app.update_download_rx.is_some();
+                let r = slot(
+                    ui,
+                    if update_version.is_some() { 62.0 } else { 40.0 },
+                    inner_w,
+                    offset,
+                );
                 let btn =
                     Rect::from_min_size(pos2(r.left() + 4.0, r.top() + 6.0), vec2(170.0, 26.0));
                 if widgets::quiet_button(ui, btn, "check_updates", i18n::tr("Check for updates"), pal)
                     .clicked()
                 {
                     actions.push(SettingsAct::CheckUpdates);
+                }
+                if let Some(version) = update_version {
+                    let label = if downloading {
+                        i18n::tr("Downloading the update…").to_string()
+                    } else {
+                        format!("{} {version}", i18n::tr("Install update"))
+                    };
+                    let install = Rect::from_min_size(
+                        pos2(btn.right() + 8.0, btn.top()),
+                        vec2(176.0, 26.0),
+                    );
+                    if widgets::quiet_button(ui, install, "install_update", &label, pal).clicked()
+                        && !downloading
+                    {
+                        actions.push(SettingsAct::InstallUpdate);
+                    }
+                    let status = if downloading {
+                        format!("INZONE {version} · {}", i18n::tr("Downloading the update…"))
+                    } else {
+                        format!("INZONE {version} {}", i18n::tr("is ready to install"))
+                    };
+                    ui.painter().text(
+                        pos2(btn.left(), r.top() + 44.0),
+                        Align2::LEFT_CENTER,
+                        widgets::truncate_to_width(
+                            ui.painter(),
+                            &status,
+                            &FontId::new(11.5, FontFamily::Proportional),
+                            pal.muted,
+                            (inner_w - 8.0).max(80.0),
+                        ),
+                        FontId::new(11.5, FontFamily::Proportional),
+                        pal.muted,
+                    );
                 }
             }
             let _ = slot(ui, 56.0, inner_w, offset);
@@ -2343,6 +2385,7 @@ fn draw_settings(app: &mut App, ui: &mut Ui, rect: Rect, pal: &Palette) {
             SettingsAct::ApplyNetwork => app.apply_network(&ctx),
             SettingsAct::CheckProxy => app.check_proxy(&ctx),
             SettingsAct::CheckUpdates => app.check_updates_now(&ctx),
+            SettingsAct::InstallUpdate => app.install_update(&ctx),
             SettingsAct::OpenExtensionsFolder => {
                 let dir = app.store.extensions_dir.to_string_lossy().to_string();
                 app.open_external_path(&dir, false, &ctx);

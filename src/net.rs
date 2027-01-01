@@ -23,6 +23,18 @@ pub fn agent(timeout: Duration) -> ureq::Agent {
     agent_with_proxy(timeout, "").expect("no proxy is always valid")
 }
 
+/// An agent for pulling down a large file such as an update: the global
+/// budget is long, so a slow connection still finishes, while connecting
+/// and a stalled response are still bounded.
+pub fn download_agent(timeout: Duration) -> ureq::Agent {
+    Config::builder()
+        .timeout_global(Some(timeout))
+        .timeout_connect(Some(Duration::from_secs(15)))
+        .tls_config(tls())
+        .build()
+        .new_agent()
+}
+
 /// An agent that goes through the proxy text from the settings (empty is a
 /// direct connection). An unreadable proxy comes back as a sentence.
 pub fn agent_with_proxy(timeout: Duration, proxy_text: &str) -> Result<ureq::Agent, String> {

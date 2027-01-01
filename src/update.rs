@@ -122,12 +122,16 @@ pub fn download_verified(
     dest: &std::path::Path,
     expected_sha256: &str,
 ) -> Result<(), String> {
-    let mut response = agent()
+    // A 20 MB installer can take longer than a quick check on a slow line.
+    let mut response = crate::net::download_agent(Duration::from_secs(900))
         .get(url)
         .call()
         .map_err(|e| format!("download failed: {e}"))?;
     let bytes = response
         .body_mut()
+        .with_config()
+        // An installer is tens of megabytes; ureq's default cap is 10 MB.
+        .limit(256 * 1024 * 1024)
         .read_to_vec()
         .map_err(|e| format!("download failed: {e}"))?;
     if !hash_matches(&bytes, expected_sha256) {
@@ -188,6 +192,23 @@ mod tests {
         assert!(parse_manifest(r#"{"version":"","url":"https://x.test/a.exe"}"#).is_none());
         assert!(parse_manifest(r#"{"version":"1.0"}"#).is_none());
         assert!(parse_manifest("not json").is_none());
+    }
+
+    #[test]
+    #[ignore = "needs the network"]
+    fn a_release_downloads_and_verifies() {
+        let info = check(DEFAULT_UPDATE_URL).expect("the manifest answers");
+        let dir = std::env::temp_dir().join("inzone-update-test");
+        let dest = dir.join("setup.exe");
+        let started = std::time::Instant::now();
+        let result = download_verified(&info.url, &dest, &info.sha256);
+        eprintln!(
+            "download of {} took {:.1}s: {result:?}",
+            info.version,
+            started.elapsed().as_secs_f32()
+        );
+        assert!(result.is_ok());
+        let _ = std::fs::remove_file(&dest);
     }
 
     #[test]
